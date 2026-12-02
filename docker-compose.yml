@@ -23,7 +23,8 @@ services:
       - ./proxy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
-    networks: [edge]
+    # browser-slot-* : Caddy sert l'écran de chaque navigateur distant (module browser)
+    networks: [edge, browser-slot-1, browser-slot-2]
 
   # ───────────── Core ─────────────
   core-db:
@@ -75,6 +76,7 @@ services:
       MODULE_SECRET_PASSWORDS: ${MODULE_SECRET_PASSWORDS}
       MODULE_SECRET_SERVERS: ${MODULE_SECRET_SERVERS}
       MODULE_SECRET_FILES: ${MODULE_SECRET_FILES}
+      MODULE_SECRET_BROWSER: ${MODULE_SECRET_BROWSER}
     volumes:
       - ./secrets/jwt_private.pem:/run/secrets/jwt_private.pem:ro
       - ./secrets/jwt_public.pem:/run/secrets/jwt_public.pem:ro
@@ -327,6 +329,150 @@ services:
     restart: unless-stopped
     networks: [edge]
 
+  # ───────────── Module : browser ─────────────
+  # Navigateurs Chromium distants : tout le trafic web des utilisateurs sort par cette machine.
+  # Voir docs/module-browser.md (nombre de navigateurs, limites, isolation réseau).
+  browser-docker-proxy:
+    image: haproxy:3.0-alpine
+    restart: unless-stopped
+    user: root # nécessaire pour lire le socket Docker
+    volumes:
+      - ./modules/browser/docker-proxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks: [browser-docker]
+
+  browser-db:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: ${BROWSER_DB_NAME}
+      MYSQL_USER: ${BROWSER_DB_USER}
+      MYSQL_PASSWORD: ${BROWSER_DB_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${BROWSER_DB_ROOT_PASSWORD}
+    volumes:
+      - browser_db_data:/var/lib/mysql
+    healthcheck:
+      <<: *mysql-healthcheck
+      test:
+        [
+          'CMD',
+          'mysqladmin',
+          'ping',
+          '-h',
+          'localhost',
+          '-p${BROWSER_DB_ROOT_PASSWORD}',
+        ]
+    networks: [browser-internal]
+
+  browser-backend:
+    build:
+      context: .
+      dockerfile: modules/browser/backend/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      browser-db:
+        condition: service_healthy
+      core-backend:
+        condition: service_started
+      browser-docker-proxy:
+        condition: service_started
+    environment:
+      NODE_ENV: ${NODE_ENV}
+      PORT: 3000
+      DB_HOST: browser-db
+      DB_NAME: ${BROWSER_DB_NAME}
+      DB_USER: ${BROWSER_DB_USER}
+      DB_PASSWORD: ${BROWSER_DB_PASSWORD}
+      CORE_URL: http://core-backend:3000
+      MODULE_ID: browser
+      MODULE_NAME: Navigateur
+      MODULE_ICON: travel_explore
+      MODULE_PATH: /browser
+      MODULE_INTERNAL_URL: http://browser-backend:3000
+      MODULE_SECRET: ${MODULE_SECRET_BROWSER}
+      DOCKER_API_URL: http://browser-docker-proxy:2375
+      # Doit correspondre au nombre de services browser-slot-* ci-dessous
+      BROWSER_SLOTS: 2
+      BROWSER_CONTAINER_PREFIX: myprout-browser-slot-
+      BROWSER_MAX_TABS: ${BROWSER_MAX_TABS:-3}
+      BROWSER_IDLE_MINUTES: ${BROWSER_IDLE_MINUTES:-3}
+      BROWSER_MAX_MINUTES: ${BROWSER_MAX_MINUTES:-120}
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3000/api/browser/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 40s
+    networks: [edge, core-internal, browser-internal, browser-docker]
+
+  browser-frontend:
+    build:
+      context: .
+      dockerfile: modules/browser/frontend/Dockerfile
+    restart: unless-stopped
+    networks: [edge]
+
+  # Moteur de recherche (page d'accueil des navigateurs), joignable seulement depuis les navigateurs
+  browser-search:
+    image: searxng/searxng:latest
+    restart: unless-stopped
+    environment:
+      SEARXNG_SECRET: ${BROWSER_SEARXNG_SECRET}
+    volumes:
+      - ./modules/browser/searxng/settings.yml:/etc/searxng/settings.yml:ro
+    networks: [browser-slot-1, browser-slot-2]
+
+  # Un service par navigateur simultané. Chacun a son propre réseau : un navigateur ne peut pas joindre l'autre.
+  # Le profil Chromium est en mémoire (tmpfs) : le redémarrage à la fin d'une session efface tout.
+  browser-slot-1: &browser-slot
+    build:
+      context: .
+      dockerfile: modules/browser/chromium/Dockerfile
+    image: myprout-browser-chromium
+    container_name: myprout-browser-slot-1
+    restart: unless-stopped
+    shm_size: 1gb
+    tmpfs:
+      - /config:size=768m
+    # Limites de charge par navigateur (à ajuster selon la machine)
+    mem_limit: ${BROWSER_MEM_LIMIT:-2g}
+    cpus: ${BROWSER_CPUS:-1.5}
+    pids_limit: 2048
+    environment: &browser-env
+      TZ: Europe/Paris
+      LC_ALL: fr_FR.UTF-8
+      TITLE: Navigateur
+      SUBFOLDER: /browser/screen/1/
+      MAX_TABS: ${BROWSER_MAX_TABS:-3}
+      CHROME_CLI: >-
+        --load-extension=/opt/myprout/tab-limit
+        --disable-features=DisableLoadExtensionCommandLineSwitch
+        --disk-cache-size=104857600
+        http://browser-search:8080/
+      # Verrouillage du bureau : pas de terminal, de sudo, de menus du gestionnaire de fenêtres ni de transfert de fichiers
+      HARDEN_DESKTOP: 'true'
+      HARDEN_OPENBOX: 'true'
+      NO_DECOR: 'true'
+      SELKIES_FILE_TRANSFERS: none
+      SELKIES_ENABLE_SHARING: 'false'
+      SELKIES_MICROPHONE_ENABLED: 'false'
+      SELKIES_FRAMERATE: 30
+    networks: [browser-slot-1]
+
+  browser-slot-2:
+    <<: *browser-slot
+    container_name: myprout-browser-slot-2
+    environment:
+      <<: *browser-env
+      SUBFOLDER: /browser/screen/2/
+    networks: [browser-slot-2]
+
 networks:
   # Réseau exposé au proxy
   edge:
@@ -337,6 +483,11 @@ networks:
   servers-internal:
   servers-docker:
   files-internal:
+  browser-internal:
+  browser-docker:
+  # Un réseau par navigateur distant (avec Caddy et le moteur de recherche)
+  browser-slot-1:
+  browser-slot-2:
 
 volumes:
   caddy_data:
@@ -345,3 +496,4 @@ volumes:
   passwords_db_data:
   servers_db_data:
   files_db_data:
+  browser_db_data:

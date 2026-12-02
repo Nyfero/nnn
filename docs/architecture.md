@@ -102,3 +102,7 @@ Test d'interopérabilité client <-> serveur : `npm test -w packages/sdk`.
 - **Chiffrement** : les mots de passe sont chiffrés dans le navigateur (AES-GCM, clé `HKDF(master_key, "module:passwords")`). Le serveur ne stocke que du chiffré.
 - **Suppression de compte** : le core appelle `DELETE /api/passwords/internal/users/:id` (secret du module) pour purger les données.
 - **Développement** : l'enchaînement core -> module (redirections /login, /unlock) suppose une seule origine ; testez le module via `docker compose` (Caddy) plutôt qu'avec deux serveurs Vite séparés.
+
+## Module browser
+
+Navigateur Chromium distant, streamé dans la page du module, avec un moteur de recherche (SearXNG) en page d'accueil : tout le trafic web de l'utilisateur sort par la machine qui héberge Myprout. Pool fixe de navigateurs, attribués à la demande et effacés à la fin de chaque session. Détails : [module-browser.md](module-browser.md).

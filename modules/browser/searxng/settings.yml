@@ -1,0 +1,27 @@
+# Moteur de recherche du module browser (SearXNG). Il n'est joignable que depuis les navigateurs
+# distants (réseaux browser-slot-*) : pas d'accès direct depuis internet.
+# Les requêtes partent de la machine hôte vers plusieurs moteurs (Google bloque vite une IP seule).
+use_default_settings: true
+
+general:
+  instance_name: 'Recherche Myprout'
+
+server:
+  # secret_key : fourni par la variable SEARXNG_SECRET (.env : BROWSER_SEARXNG_SECRET)
+  base_url: http://browser-search:8080/
+  limiter: false # instance privée : pas de limitation par IP (pas de Redis nécessaire)
+  image_proxy: true
+  method: 'GET'
+
+search:
+  safe_search: 1
+  autocomplete: 'duckduckgo'
+  default_lang: 'fr-FR'
+
+ui:
+  default_locale: 'fr'
+  default_theme: simple
+  theme_args:
+    simple_style: dark
+  query_in_title: true
+  infinite_scroll: true

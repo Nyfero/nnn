@@ -1,0 +1,17 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+// Navigateur distant attribué à un utilisateur (un emplacement = un conteneur Chromium)
+model leases {
+  slot         Int      @id // numéro de l'emplacement (1..BROWSER_SLOTS)
+  user_id      Int      @unique // identifiant du core (pas de clé étrangère : autre base) ; un navigateur par compte
+  token_hash   String   @db.Char(64) // SHA-256 du jeton du cookie d'accès à l'écran (le jeton n'est jamais stocké)
+  started_at   DateTime @default(now())
+  last_seen_at DateTime @default(now())
+}

@@ -27,6 +27,7 @@ dump core-db "$OUT/core.sql.gz"
 dump passwords-db "$OUT/passwords.sql.gz"
 dump servers-db "$OUT/servers.sql.gz"
 dump files-db "$OUT/files.sql.gz"
+dump browser-db "$OUT/browser.sql.gz"
 # Un nouveau module = une ligne `dump <service>-db "$OUT/<service>.sql.gz"` ici
 
 cp -r secrets "$OUT/secrets"

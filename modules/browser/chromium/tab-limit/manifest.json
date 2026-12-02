@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Myprout – limite d'onglets",
+  "description": "Limite le nombre d'onglets ouverts pour garder la machine hôte disponible.",
+  "version": "1.0.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA5OsUjKGU/WOCvlfVbb5cCX0HLTW5Yf2Tpk9at0XADMFDmFl7h4xM78eoKXUqw5C6X+OxlXR5Lk5kI5uZL2QNkVbiUBxFdf9DFM6dqUpne1Za4B+8gzX+D9v1+05HKQsOmmdlKSS5K/IhyKLqHyReyAwQUxv09eN9jTrdoQS5jyUsQONGjl5+kiNZOVZHdFaLpxBmI0RH9dak/mKTK+1HwRtHT5bt0hZ9yF2de7dmVyL2/MnAtp+VWIve5wsv/S/S8E3QjwFFotmmhvwjQxc4Vj1YLQXD8ULjiRJt3S8jQHZ3wC1hX2z8yoSTEo+7OZc99IN7OuTt6/jjjqTpMw1zdQIDAQAB",
+  "permissions": ["tabs", "scripting"],
+  "host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "background.js", "type": "module" },
+  "action": { "default_title": "Limite d'onglets" }
+}

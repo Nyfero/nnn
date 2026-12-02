@@ -11,6 +11,7 @@ myprout/
 │   └── sdk/               # client du core, introspection, crypto partagée
 ├── core/{backend,frontend}
 ├── modules/passwords/{backend,frontend}
+├── modules/browser/       # navigateur distant (Chromium + recherche) qui sort par la machine hôte
 ├── e2e/                   # tests de bout en bout (npm run test:e2e)
 ├── scripts/               # gen-keys, migrate-init, backup, restore
 └── docs/                  # architecture, tests, deploiement

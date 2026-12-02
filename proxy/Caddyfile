@@ -5,7 +5,8 @@
 
 	header {
 		X-Content-Type-Options nosniff
-		X-Frame-Options DENY
+		# « ? » : valeur par défaut, remplacée pour les écrans du module browser (affichés dans une iframe)
+		?X-Frame-Options DENY
 		Referrer-Policy same-origin
 		Permissions-Policy "camera=(), microphone=(), geolocation=()"
 		# Sans effet en HTTP ; en HTTPS, le navigateur n'utilisera plus que HTTPS pendant 1 an
@@ -29,12 +30,46 @@
 	handle /api/servers/* {
 		reverse_proxy servers-backend:3000
 	}
+	handle /api/browser/* {
+		reverse_proxy browser-backend:3000
+	}
 	handle /api/files/* {
 		reverse_proxy files-backend:3000 {
 			flush_interval -1
 		}
 	}
 
+
+	# ── Écrans du module browser (Chromium distant), un bloc par navigateur ──
+	# Chaque requête (page, WebSocket) est d'abord validée par browser-backend : cookie de la session en cours sur ce navigateur.
+	@browserScreen1 path /browser/screen/1/*
+	handle @browserScreen1 {
+		forward_auth browser-backend:3000 {
+			uri /api/browser/internal/screen-auth
+		}
+		header X-Frame-Options SAMEORIGIN
+		reverse_proxy browser-slot-1:3000 {
+			flush_interval -1
+			transport http {
+				read_timeout 1h
+				write_timeout 1h
+			}
+		}
+	}
+	@browserScreen2 path /browser/screen/2/*
+	handle @browserScreen2 {
+		forward_auth browser-backend:3000 {
+			uri /api/browser/internal/screen-auth
+		}
+		header X-Frame-Options SAMEORIGIN
+		reverse_proxy browser-slot-2:3000 {
+			flush_interval -1
+			transport http {
+				read_timeout 1h
+				write_timeout 1h
+			}
+		}
+	}
 
 	# ── Frontends des modules (un bloc par module) ──
 	@passwords path /passwords /passwords/*
@@ -50,6 +85,11 @@
 	@files path /files /files/*
 	handle @files {
 		reverse_proxy files-frontend:80
+	}
+
+	@browser path /browser /browser/*
+	handle @browser {
+		reverse_proxy browser-frontend:80
 	}
 
 	# ── Core frontend (lobby, login, profil, admin) : par défaut ──

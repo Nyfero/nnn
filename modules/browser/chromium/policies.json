@@ -1,0 +1,48 @@
+{
+  "HomepageLocation": "http://browser-search:8080/",
+  "HomepageIsNewTabPage": false,
+  "ShowHomeButton": true,
+  "NewTabPageLocation": "http://browser-search:8080/",
+  "RestoreOnStartup": 4,
+  "RestoreOnStartupURLs": ["http://browser-search:8080/"],
+  "DefaultSearchProviderEnabled": true,
+  "DefaultSearchProviderName": "Recherche Myprout",
+  "DefaultSearchProviderKeyword": "myprout",
+  "DefaultSearchProviderSearchURL": "http://browser-search:8080/search?q={searchTerms}",
+  "DefaultSearchProviderSuggestURL": "http://browser-search:8080/autocompleter?q={searchTerms}",
+
+  "IncognitoModeAvailability": 1,
+  "BrowserGuestModeEnabled": false,
+  "BrowserAddPersonEnabled": false,
+  "BrowserSignin": 0,
+  "SyncDisabled": true,
+  "PasswordManagerEnabled": false,
+  "AutofillAddressEnabled": false,
+  "AutofillCreditCardEnabled": false,
+  "DefaultBrowserSettingEnabled": false,
+  "MetricsReportingEnabled": false,
+  "PrintingEnabled": false,
+  "DeveloperToolsAvailability": 2,
+  "DownloadRestrictions": 3,
+
+  "ExtensionInstallBlocklist": ["*"],
+  "ExtensionInstallAllowlist": ["ladnnlhimipemmballonmgefmpkbjcjl"],
+
+  "URLBlocklist": [
+    "chrome://extensions",
+    "chrome://extensions-internals",
+    "chrome://flags",
+    "chrome://inspect",
+    "chrome://net-internals",
+    "chrome://downloads",
+    "file://*",
+    "localhost",
+    "127.0.0.1",
+    "[::1]",
+    "0.0.0.0",
+    "host.docker.internal",
+    "proxy",
+    "browser-backend",
+    "browser-docker-proxy"
+  ]
+}
