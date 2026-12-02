@@ -43,7 +43,7 @@ Les admins ont accès à tout. Un rôle `all_modules` donne accès à tous les m
 Quota de stockage : `roles.storage_quota_mb` (null = illimité), le plus élevé des rôles de l'utilisateur,
 exposé aux modules par `/introspect` (`storage_quota_mb`, `roles`) et par le SDK (`req.user.storageQuotaMb`).
 Défauts (`config.ts`, appliqués une fois) : ADMIN, USER (passwords), FAMILLE (tout sauf `server`, 2 Go),
-GAMER (`server`), AMIS (tout sauf `server`, 1 Go).
+GAMER (`server`), AMIS (tout sauf `server` et `browser`, 1 Go).
 
 ## Background partagé et thème
 

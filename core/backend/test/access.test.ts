@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { filterAccessibleModules, hasAdminRole, pickStorageQuota } from '../src/utils/accessRules'
 import { getModuleSecret } from '../src/utils/moduleSecret'
 import { moduleAuth } from '../src/middlewares/moduleAuth'
-import { ROLE_DEFAULTS, ROLES, SERVER_MODULE_ID } from '../src/config'
+import { BROWSER_MODULE_ID, ROLE_DEFAULTS, ROLES, SERVER_MODULE_ID } from '../src/config'
 
 const ids = (list: { module_id: string }[]) => list.map((m) => m.module_id)
 const enabled = [
@@ -64,6 +64,17 @@ test('accès : rôles par défaut du core conformes à docs/architecture.md', ()
   assert.deepEqual(access(ROLES.AMIS), ['files', 'passwords'])
   assert.deepEqual(access(ROLES.GAMER), ['servers'])
   assert.equal(SERVER_MODULE_ID, 'servers')
+})
+
+test('accès : le module browser (navigateur distant) est réservé à la famille parmi les rôles « tous sauf »', () => {
+  // L'identifiant doit être exactement celui du module (MODULE_ID du service browser-backend)
+  assert.equal(BROWSER_MODULE_ID, 'browser')
+  const withBrowser = [...enabled, { module_id: 'browser', name: 'Navigateur' }]
+  const access = (name: string) => ids(filterAccessibleModules(withBrowser, [defaultRole(name)], []))
+  assert.ok(access(ROLES.FAMILLE).includes('browser'))
+  assert.ok(!access(ROLES.AMIS).includes('browser'))
+  assert.ok(!access(ROLES.USER).includes('browser'))
+  assert.ok(!access(ROLES.GAMER).includes('browser'))
 })
 
 // ── Quotas ───────────────────────────────────────────────────────────────────

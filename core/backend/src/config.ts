@@ -7,7 +7,7 @@ export const ROLES = {
 } as const
 
 export const SERVER_MODULE_ID = 'servers'
-export const BROWSER_MODULE_ID = 'browsers'
+export const BROWSER_MODULE_ID = 'browser'
 
 // Valeurs appliquées une seule fois par rôle (ensuite c'est l'admin qui décide).
 // modules : autorisés si all_modules = false, exclus si all_modules = true.
