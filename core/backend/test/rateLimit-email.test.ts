@@ -113,6 +113,7 @@ const EXPECTED_VARIABLES: Record<string, string[]> = {
   Activate: ['firstName', 'setupLinkURL'],
   Refuse: ['firstName'],
   Recovery: ['firstName', 'recoveryURL'],
+  DeviceCode: ['code', 'date', 'device', 'firstName'],
 }
 
 test('modèles d\'email : présents et avec les variables attendues', async () => {

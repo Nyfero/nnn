@@ -65,9 +65,16 @@ export class Client {
   patch = (p, b, o) => this.req('PATCH', p, b ?? {}, o)
   del = (p, b, o) => this.req('DELETE', p, b, o)
 
-  // Connexion au core ; renvoie la réponse complète
-  async login(email, password) {
-    const r = await this.post('/api/core/auth/login', { email, password }, { auth: false })
+  // Connexion au core ; renvoie la réponse complète.
+  // Appareil inconnu (202) : le code reçu par e-mail est saisi automatiquement,
+  // sauf avec { confirmDevice: false } (tests du flux de confirmation).
+  async login(email, password, { confirmDevice = true } = {}) {
+    const since = Date.now() - 50
+    let r = await this.post('/api/core/auth/login', { email, password }, { auth: false })
+    if (r.status === 202 && confirmDevice) {
+      const mail = await waitForMail(email, 'Code de connexion', since)
+      r = await this.post('/api/core/auth/device/confirm', { code: mail.code }, { auth: false })
+    }
     if (r.status === 200) this.token = r.data.token
     return r
   }

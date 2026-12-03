@@ -74,6 +74,58 @@
           </div>
         </template>
 
+        <!-- NOUVEL APPAREIL : code reçu par e-mail -->
+        <template v-else-if="step === 'device'">
+          <div class="login-header">
+            <h2 class="themed-h2">Nouvel appareil</h2>
+          </div>
+          <form class="login-body" @submit.prevent="onConfirmDevice">
+            <p class="info-text">
+              Nous ne reconnaissons pas cet appareil. Pour confirmer qu'il s'agit
+              bien de vous, saisissez le code à 6 chiffres envoyé à
+              <strong class="sent-email">{{ form.email }}</strong>.
+            </p>
+            <label class="themed-label" for="device-code">Code de confirmation</label>
+            <input
+              id="device-code"
+              ref="codeInput"
+              class="themed-input device-code"
+              v-model="deviceCode"
+              inputmode="numeric"
+              autocomplete="one-time-code"
+              maxlength="6"
+              placeholder="123456"
+              :disabled="isLoading"
+              @input="deviceCode = deviceCode.replace(/\D/g, '')"
+            />
+            <p class="info-text small">
+              Le code expire dans 15 minutes. Pensez à vérifier vos spams.
+            </p>
+            <p v-if="errorMessage" class="form-error">{{ errorMessage }}</p>
+            <p v-if="infoMessage" class="form-info">{{ infoMessage }}</p>
+            <div class="login-footer">
+              <button
+                class="themed-button button-primary"
+                type="submit"
+                :disabled="deviceCode.length !== 6 || isLoading"
+              >
+                {{ isLoading ? 'Vérification...' : 'Confirmer' }}
+              </button>
+              <button
+                class="text-link"
+                type="button"
+                :disabled="resendLoading"
+                @click="onResendCode"
+              >
+                Renvoyer le code
+              </button>
+              <button class="text-link" type="button" @click="backToLogin()">
+                Retour
+              </button>
+            </div>
+          </form>
+        </template>
+
         <!-- FORGOT -->
         <template v-else-if="step === 'forgot'">
           <div class="login-header">
@@ -148,7 +200,7 @@
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, nextTick } from 'vue'
 import { useRoute } from 'vue-router'
 import { useAuthStore } from '@/stores/authStore'
 import { navigateAfterAuth } from '@/router'
@@ -157,13 +209,17 @@ import api from '@/services/api'
 
 defineEmits(['switch'])
 
-const step = ref('login') // 'login' | 'forgot' | 'email-sent'
+const step = ref('login') // 'login' | 'device' | 'forgot' | 'email-sent'
 const showPassword = ref(false)
 const errorMessage = ref('')
 const isLoading = ref(false)
 const forgotEmail = ref('')
 const forgotError = ref('')
 const forgotLoading = ref(false)
+const deviceCode = ref('')
+const infoMessage = ref('')
+const resendLoading = ref(false)
+const codeInput = ref(null)
 
 const auth = useAuthStore()
 const route = useRoute()
@@ -190,19 +246,74 @@ const mailboxUrl = computed(
   () => emailProviders[forgotEmail.value.split('@')[1]?.toLowerCase()] ?? null
 )
 
+const loginError = (error) =>
+  error instanceof VaultError
+    ? 'Impossible de déverrouiller votre coffre. Contactez un administrateur.'
+    : (error.response?.data?.error ?? 'Erreur de connexion au serveur')
+
 async function onSubmit() {
   isLoading.value = true
   errorMessage.value = ''
   try {
-    await auth.login(form.value.email, form.value.password)
+    const { deviceConfirmation } = await auth.login(form.value.email, form.value.password)
+    if (deviceConfirmation) {
+      deviceCode.value = ''
+      infoMessage.value = ''
+      step.value = 'device'
+      await nextTick()
+      codeInput.value?.focus()
+      return
+    }
     await navigateAfterAuth(route.query.redirect)
   } catch (error) {
-    errorMessage.value =
-      error instanceof VaultError
-        ? 'Impossible de déverrouiller votre coffre. Contactez un administrateur.'
-        : (error.response?.data?.error ?? 'Erreur de connexion au serveur')
+    errorMessage.value = loginError(error)
   } finally {
     isLoading.value = false
+  }
+}
+
+// La demande n'existe plus (expirée, trop d'essais) : retour à la saisie du mot de passe
+function backToLogin(message = '') {
+  step.value = 'login'
+  form.value.password = ''
+  deviceCode.value = ''
+  infoMessage.value = ''
+  errorMessage.value = message
+}
+
+async function onConfirmDevice() {
+  isLoading.value = true
+  errorMessage.value = ''
+  infoMessage.value = ''
+  try {
+    await auth.confirmDevice(deviceCode.value, form.value.password)
+    form.value.password = ''
+    await navigateAfterAuth(route.query.redirect)
+  } catch (error) {
+    if (error.response?.data?.code === 'DEVICE_CHALLENGE_EXPIRED') {
+      return backToLogin(error.response.data.error)
+    }
+    errorMessage.value = loginError(error)
+    deviceCode.value = ''
+  } finally {
+    isLoading.value = false
+  }
+}
+
+async function onResendCode() {
+  resendLoading.value = true
+  errorMessage.value = ''
+  infoMessage.value = ''
+  try {
+    await auth.resendDeviceCode()
+    infoMessage.value = 'Un nouveau code a été envoyé.'
+  } catch (error) {
+    if (error.response?.data?.code === 'DEVICE_CHALLENGE_EXPIRED') {
+      return backToLogin(error.response.data.error)
+    }
+    errorMessage.value = error.response?.data?.error ?? 'Une erreur est survenue.'
+  } finally {
+    resendLoading.value = false
   }
 }
 
@@ -236,6 +347,20 @@ async function handleForgotPassword() {
 .sent-email {
   color: var(--mp-text);
   overflow-wrap: anywhere;
+}
+.device-code {
+  font-family: monospace;
+  font-size: 22px;
+  letter-spacing: 6px;
+  text-align: center;
+}
+.small {
+  font-size: 13px;
+}
+.form-info {
+  color: var(--mp-accent-text);
+  font-size: 14px;
+  margin: 0;
 }
 .email-link-btn {
   box-sizing: border-box;

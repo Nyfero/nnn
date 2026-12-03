@@ -56,8 +56,29 @@ export const useAuthStore = defineStore('auth', {
       }
     },
 
+    // Renvoie { deviceConfirmation: true } si l'appareil est inconnu : le code
+    // envoyé par e-mail est alors attendu par confirmDevice().
     async login(email, password) {
-      const { data } = await api.post('/auth/login', { email, password })
+      const { status, data } = await api.post('/auth/login', { email, password })
+      if (status === 202 && data?.code === 'DEVICE_CONFIRMATION_REQUIRED') {
+        return { deviceConfirmation: true }
+      }
+      await this.openSession(data, password)
+      return { deviceConfirmation: false }
+    },
+
+    // Code reçu par e-mail pour un nouvel appareil ; le mot de passe saisi juste avant
+    // sert à déverrouiller la clé maître, comme pour une connexion normale.
+    async confirmDevice(code, password) {
+      const { data } = await api.post('/auth/device/confirm', { code })
+      await this.openSession(data, password)
+    },
+
+    async resendDeviceCode() {
+      await api.post('/auth/device/resend')
+    },
+
+    async openSession(data, password) {
       try {
         await unlockMasterKey(password, data.user)
       } catch (e) {

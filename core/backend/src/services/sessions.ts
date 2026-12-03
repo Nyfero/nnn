@@ -3,6 +3,7 @@ import prisma from '../prisma'
 import { TTL } from '../config'
 import { hashToken, randomToken, signAccessToken } from '../utils/jwt'
 import { accessibleModules, hasAdminRole } from './access'
+import { cleanupDevices } from './devices'
 
 export const REFRESH_COOKIE = 'refreshToken'
 // Le cookie n'est envoyé qu'aux routes d'auth du core (même origine via le proxy)
@@ -21,11 +22,12 @@ export const setRefreshCookie = (res: Response, token: string) =>
 export const clearRefreshCookie = (res: Response) =>
   res.clearCookie(REFRESH_COOKIE, baseCookie())
 
-export async function createSession(userId: number, res: Response) {
+export async function createSession(userId: number, res: Response, deviceId: number) {
   const refresh = randomToken()
   const session = await prisma.sessions.create({
     data: {
       user_id: userId,
+      device_id: deviceId,
       refresh_hash: hashToken(refresh),
       expires_at: new Date(Date.now() + TTL.REFRESH_MS),
     },
@@ -63,6 +65,7 @@ export async function cleanupExpired() {
   const now = new Date()
   await prisma.tokens.deleteMany({ where: { expires_at: { lt: now } } })
   await prisma.sessions.deleteMany({ where: { expires_at: { lt: now } } })
+  await cleanupDevices(now)
 
   // Inscriptions jamais vérifiées : l'adresse est libérée une fois le lien expiré.
   // Les tokens associés partent en cascade.

@@ -71,6 +71,13 @@ export const TTL = {
   RESET_MS: 60 * MIN,
   RESET_VERIFIED_MS: 15 * MIN,
   REFRESH_GRACE_MS: 30 * 1000,
+  // Confirmation d'un nouvel appareil par code envoyé par e-mail
+  DEVICE_CHALLENGE_MS: 15 * MIN,
+  DEVICE_RESEND_MS: 60 * 1000,
+  // Un appareil inutilisé pendant un an est oublié (cookie et ligne en base)
+  DEVICE_MS: 365 * DAY,
 }
+
+export const DEVICE_CODE_MAX_ATTEMPTS = 5
 
 export const SECURITY_QUESTION_COUNT = 3

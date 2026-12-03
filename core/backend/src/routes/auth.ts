@@ -27,6 +27,15 @@ import {
   setRefreshCookie,
 } from '../services/sessions'
 import {
+  checkChallenge,
+  clearChallengeCookie,
+  recognizeDevice,
+  registerDevice,
+  resendChallenge,
+  startChallenge,
+} from '../services/devices'
+import { isDeviceCode } from '../utils/device'
+import {
   sendConfirmEmailToUser,
   sendRecoveryToUser,
   sendRequestInscriptionToAdmin,
@@ -39,6 +48,8 @@ const loginLimiter = rateLimit(15 * MIN, 10)
 const sensitiveLimiter = rateLimit(15 * MIN, 10)
 const forgotLimiter = rateLimit(15 * MIN, 5)
 const registerLimiter = rateLimit(60 * MIN, 10)
+const deviceCodeLimiter = rateLimit(15 * MIN, 20)
+const deviceResendLimiter = rateLimit(15 * MIN, 5)
 
 // ─── REGISTER ────────────────────────────────────────────────────────────────
 router.post(
@@ -227,8 +238,104 @@ router.post(
       return res.status(401).json({ error: 'Email ou mot de passe incorrect' })
     }
 
-    const session = await createSession(user.user_id, res)
+    // Appareil inconnu : pas de session tant que le code reçu par e-mail
+    // n'a pas été saisi dans ce même navigateur
+    const device = await recognizeDevice(req, res, user.user_id)
+    if (!device) {
+      await startChallenge(user, req, res)
+      return res.status(202).json({
+        code: 'DEVICE_CONFIRMATION_REQUIRED',
+        message: 'Nouvel appareil : saisissez le code envoyé par e-mail.',
+      })
+    }
+
+    const session = await createSession(user.user_id, res, device.device_id)
     res.json(await buildAuthResponse(user.user_id, session.session_id))
+  })
+)
+
+// ─── CONFIRMATION D'UN NOUVEL APPAREIL ───────────────────────────────────────
+// Le code n'est valable que dans le navigateur qui porte le cookie de la demande :
+// un lien cliqué ailleurs ne pourrait pas valider la connexion d'un tiers.
+router.post(
+  '/device/confirm',
+  deviceCodeLimiter,
+  ah(async (req, res) => {
+    const { code } = req.body ?? {}
+    if (!isDeviceCode(code)) {
+      return res.status(400).json({ error: 'Le code contient 6 chiffres' })
+    }
+    const result = await checkChallenge(req, code)
+    if (!result.ok) {
+      if (result.code !== 'DEVICE_CODE_INVALID') clearChallengeCookie(res)
+      return res.status(result.status).json({ error: result.error, code: result.code })
+    }
+
+    clearChallengeCookie(res)
+    const device = await registerDevice(result.userId, req, res)
+    const session = await createSession(result.userId, res, device.device_id)
+    res.json(await buildAuthResponse(result.userId, session.session_id))
+  })
+)
+
+router.post(
+  '/device/resend',
+  deviceResendLimiter,
+  ah(async (req, res) => {
+    const result = await resendChallenge(req)
+    if (!result.ok) {
+      if (result.retryAfter) res.setHeader('Retry-After', result.retryAfter)
+      else clearChallengeCookie(res)
+      return res.status(result.status).json({ error: result.error, code: result.code })
+    }
+    res.json({ message: 'Un nouveau code a été envoyé.' })
+  })
+)
+
+// ─── APPAREILS CONNUS ────────────────────────────────────────────────────────
+router.get(
+  '/devices',
+  authMiddleware,
+  ah(async (req, res) => {
+    const userId = req.user!.user_id
+    const [devices, current] = await Promise.all([
+      prisma.devices.findMany({
+        where: { user_id: userId },
+        orderBy: { last_used_at: 'desc' },
+      }),
+      prisma.sessions.findUnique({
+        where: { session_id: req.user!.sid },
+        select: { device_id: true },
+      }),
+    ])
+    res.json(
+      devices.map((d) => ({
+        device_id: d.device_id,
+        name: d.name,
+        created_at: d.created_at,
+        last_used_at: d.last_used_at,
+        current: d.device_id === current?.device_id,
+      }))
+    )
+  })
+)
+
+// Oublie un appareil : ses sessions sont fermées (cascade) et la prochaine
+// connexion depuis ce navigateur redemandera un code.
+router.delete(
+  '/devices/:id',
+  authMiddleware,
+  sensitiveLimiter,
+  ah(async (req, res) => {
+    const id = Number(req.params.id)
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'Identifiant invalide' })
+    }
+    const { count } = await prisma.devices.deleteMany({
+      where: { device_id: id, user_id: req.user!.user_id },
+    })
+    if (count === 0) return res.status(404).json({ error: 'Appareil introuvable' })
+    res.json({ success: true })
   })
 )
 
