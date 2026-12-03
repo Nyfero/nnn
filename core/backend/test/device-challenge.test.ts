@@ -1,0 +1,94 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { checkChallenge, type ChallengeDb } from '../src/services/devices'
+import { deviceCodeHash } from '../src/utils/device'
+import { hashToken } from '../src/utils/jwt'
+import { DEVICE_CODE_MAX_ATTEMPTS } from '../src/config'
+
+const TOKEN = 'jeton-de-test'
+const GOOD = '123456'
+
+// Base en mémoire : chaque appel rend la main (comme une vraie requête SQL),
+// et updateMany avec { increment } est atomique comme en MySQL.
+function fakeDb() {
+  let row: any = {
+    challenge_id: 1,
+    user_id: 7,
+    challenge_hash: hashToken(TOKEN),
+    code_hash: deviceCodeHash(TOKEN, GOOD),
+    attempts: 0,
+    sent_at: new Date(),
+    expires_at: new Date(Date.now() + 60_000),
+    user: { is_active: true },
+  }
+  const tick = () => new Promise((r) => setImmediate(r))
+  const matches = (where: any) =>
+    row &&
+    row.challenge_id === where.challenge_id &&
+    (where.attempts?.lt === undefined || row.attempts < where.attempts.lt)
+  const apply = (data: any) => {
+    for (const [k, v] of Object.entries<any>(data)) {
+      row[k] = v && typeof v === 'object' && 'increment' in v ? row[k] + v.increment : v
+    }
+  }
+  const delegate = {
+    findUnique: async ({ where }: any) => {
+      await tick()
+      return row && row.challenge_hash === where.challenge_hash ? { ...row } : null
+    },
+    update: async ({ where, data }: any) => {
+      await tick()
+      if (!matches(where)) throw new Error('P2025')
+      apply(data)
+      return { ...row }
+    },
+    updateMany: async ({ where, data }: any) => {
+      await tick()
+      if (!matches(where)) return { count: 0 }
+      apply(data)
+      return { count: 1 }
+    },
+    delete: async ({ where }: any) => {
+      await tick()
+      if (!matches(where)) throw new Error('P2025')
+      row = null
+    },
+    deleteMany: async ({ where }: any) => {
+      await tick()
+      if (!matches(where)) return { count: 0 }
+      row = null
+      return { count: 1 }
+    },
+  }
+  return { db: { deviceChallenges: delegate } as unknown as ChallengeDb, row: () => row }
+}
+
+const req = { cookies: { deviceChallenge: TOKEN } } as any
+
+test('checkChallenge : bon code accepté une seule fois', async () => {
+  const { db } = fakeDb()
+  assert.deepEqual(await checkChallenge(req, GOOD, db), { ok: true, userId: 7 })
+  assert.equal((await checkChallenge(req, GOOD, db)).ok, false, 'demande consommée')
+})
+
+test('checkChallenge : la demande est annulée au 5e code erroné', async () => {
+  const { db, row } = fakeDb()
+  for (let i = 1; i < DEVICE_CODE_MAX_ATTEMPTS; i++) {
+    const r = await checkChallenge(req, '000000', db)
+    assert.equal(r.ok === false && r.code, 'DEVICE_CODE_INVALID')
+  }
+  const last = await checkChallenge(req, '000000', db)
+  assert.equal(last.ok === false && last.status, 429)
+  assert.equal(row(), null)
+  assert.equal((await checkChallenge(req, GOOD, db)).ok, false, 'plus de code accepté')
+})
+
+test('checkChallenge : des essais simultanés ne dépassent pas la limite', async () => {
+  const { db } = fakeDb()
+  const wrong = Array.from({ length: 20 }, (_, i) => String(i).padStart(6, '0'))
+  const results = await Promise.all(wrong.map((c) => checkChallenge(req, c, db)))
+  // Seules les 4 premières erreurs laissent la demande ouverte ; toutes les autres l'annulent
+  const stillOpen = results.filter((r) => r.ok === false && r.code === 'DEVICE_CODE_INVALID').length
+  assert.ok(stillOpen < DEVICE_CODE_MAX_ATTEMPTS, `${stillOpen} erreurs sans annulation`)
+  assert.equal((await checkChallenge(req, GOOD, db)).ok, false, 'demande annulée')
+})

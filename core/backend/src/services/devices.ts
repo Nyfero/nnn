@@ -86,10 +86,13 @@ const EXPIRED = {
   code: 'DEVICE_CHALLENGE_EXPIRED',
 } as const
 
-async function findChallenge(req: Request) {
+// Sous-ensemble de Prisma utilisé par checkChallenge (remplaçable dans les tests)
+export type ChallengeDb = Pick<typeof prisma, 'deviceChallenges'>
+
+async function findChallenge(req: Request, db: ChallengeDb = prisma) {
   const token = readCookie(req, CHALLENGE_COOKIE)
   if (!token) return null
-  const record = await prisma.deviceChallenges.findUnique({
+  const record = await db.deviceChallenges.findUnique({
     where: { challenge_hash: hashToken(token) },
     include: { user: true },
   })
@@ -97,36 +100,52 @@ async function findChallenge(req: Request) {
   return { token, record }
 }
 
-// Vérifie le code ; au-delà de 5 erreurs la demande est annulée
-export async function checkChallenge(req: Request, code: string): Promise<ChallengeResult> {
-  const found = await findChallenge(req)
+const TOO_MANY = {
+  ok: false,
+  status: 429,
+  error: 'Trop de codes erronés, reconnectez-vous',
+  code: 'DEVICE_CHALLENGE_EXPIRED',
+} as const
+
+// Vérifie le code ; au-delà de 5 erreurs la demande est annulée.
+// Chaque essai réserve d'abord une tentative par un incrément atomique (UPDATE ...
+// WHERE attempts < max) : des requêtes simultanées ne peuvent pas dépasser la limite.
+export async function checkChallenge(
+  req: Request,
+  code: string,
+  db: ChallengeDb = prisma
+): Promise<ChallengeResult> {
+  const found = await findChallenge(req, db)
   if (!found) return EXPIRED
   const { token, record } = found
+  const where = { challenge_id: record.challenge_id }
+
+  const reserved = await db.deviceChallenges.updateMany({
+    where: { ...where, attempts: { lt: DEVICE_CODE_MAX_ATTEMPTS } },
+    data: { attempts: { increment: 1 } },
+  })
+  if (reserved.count === 0) {
+    await db.deviceChallenges.deleteMany({ where })
+    return TOO_MANY
+  }
 
   if (deviceCodeHash(token, code) !== record.code_hash) {
-    const attempts = record.attempts + 1
-    if (attempts >= DEVICE_CODE_MAX_ATTEMPTS) {
-      await prisma.deviceChallenges.delete({ where: { challenge_id: record.challenge_id } })
-      return {
-        ok: false,
-        status: 429,
-        error: 'Trop de codes erronés, reconnectez-vous',
-        code: 'DEVICE_CHALLENGE_EXPIRED',
-      }
-    }
-    await prisma.deviceChallenges.update({
-      where: { challenge_id: record.challenge_id },
-      data: { attempts },
+    const after = await db.deviceChallenges.findUnique({
+      where: { challenge_hash: record.challenge_hash },
     })
+    if (!after || after.attempts >= DEVICE_CODE_MAX_ATTEMPTS) {
+      await db.deviceChallenges.deleteMany({ where })
+      return TOO_MANY
+    }
     return { ok: false, status: 401, error: 'Code incorrect', code: 'DEVICE_CODE_INVALID' }
   }
 
+  // Bon code : la demande est consommée (une requête concurrente ne peut pas la réutiliser)
+  const { count } = await db.deviceChallenges.deleteMany({ where })
+  if (count === 0) return EXPIRED
   if (!record.user.is_active) {
-    await prisma.deviceChallenges.delete({ where: { challenge_id: record.challenge_id } })
     return { ok: false, status: 403, error: 'Compte inactif', code: 'ACCOUNT_INACTIVE' }
   }
-
-  await prisma.deviceChallenges.delete({ where: { challenge_id: record.challenge_id } })
   return { ok: true, userId: record.user_id }
 }
 
