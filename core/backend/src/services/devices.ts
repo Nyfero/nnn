@@ -88,6 +88,7 @@ const EXPIRED = {
 
 // Sous-ensemble de Prisma utilisé par checkChallenge (remplaçable dans les tests)
 export type ChallengeDb = Pick<typeof prisma, 'deviceChallenges'>
+type CodeSender = (user: ChallengeUser, code: string, req: Request) => Promise<void>
 
 async function findChallenge(req: Request, db: ChallengeDb = prisma) {
   const token = readCookie(req, CHALLENGE_COOKIE)
@@ -150,11 +151,15 @@ export async function checkChallenge(
 }
 
 // Nouveau code pour la même demande (au plus un envoi par minute)
-export async function resendChallenge(req: Request): Promise<
+export async function resendChallenge(
+  req: Request,
+  db: ChallengeDb = prisma,
+  send: CodeSender = sendCode
+): Promise<
   | { ok: true }
   | { ok: false; status: number; error: string; code: string; retryAfter?: number }
 > {
-  const found = await findChallenge(req)
+  const found = await findChallenge(req, db)
   if (!found) return EXPIRED
   const { token, record } = found
 
@@ -169,9 +174,11 @@ export async function resendChallenge(req: Request): Promise<
     }
   }
 
+  // Verrou optimiste sur sent_at : de deux renvois simultanés, un seul modifie la
+  // demande et envoie un code ; l'autre est traité comme trop rapproché.
   const code = generateDeviceCode()
-  await prisma.deviceChallenges.update({
-    where: { challenge_id: record.challenge_id },
+  const { count } = await db.deviceChallenges.updateMany({
+    where: { challenge_id: record.challenge_id, sent_at: record.sent_at },
     data: {
       code_hash: deviceCodeHash(token, code),
       attempts: 0,
@@ -179,7 +186,16 @@ export async function resendChallenge(req: Request): Promise<
       expires_at: new Date(Date.now() + TTL.DEVICE_CHALLENGE_MS),
     },
   })
-  await sendCode(record.user, code, req)
+  if (count === 0) {
+    return {
+      ok: false,
+      status: 429,
+      error: 'Patientez avant de demander un nouveau code',
+      code: 'DEVICE_RESEND_TOO_SOON',
+      retryAfter: Math.ceil(TTL.DEVICE_RESEND_MS / 1000),
+    }
+  }
+  await send(record.user, code, req)
   return { ok: true }
 }
 
@@ -197,9 +213,26 @@ export async function registerDevice(userId: number, req: Request, res: Response
   return device
 }
 
-export async function cleanupDevices(now: Date) {
-  await prisma.deviceChallenges.deleteMany({ where: { expires_at: { lt: now } } })
-  await prisma.devices.deleteMany({
-    where: { last_used_at: { lt: new Date(now.getTime() - TTL.DEVICE_MS) } },
+// Un refresh de session compte comme une utilisation de l'appareil
+export async function touchDevice(deviceId: number | null) {
+  if (!deviceId) return
+  await prisma.devices.updateMany({
+    where: { device_id: deviceId },
+    data: { last_used_at: new Date() },
+  })
+}
+
+// Appelé après la purge des sessions expirées : un appareil qui a encore une session
+// ouverte n'est jamais oublié, même sans nouvelle connexion depuis un an.
+export async function cleanupDevices(
+  now: Date,
+  db: Pick<typeof prisma, 'deviceChallenges' | 'devices'> = prisma
+) {
+  await db.deviceChallenges.deleteMany({ where: { expires_at: { lt: now } } })
+  await db.devices.deleteMany({
+    where: {
+      last_used_at: { lt: new Date(now.getTime() - TTL.DEVICE_MS) },
+      sessions: { none: {} },
+    },
   })
 }

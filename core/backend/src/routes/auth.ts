@@ -33,6 +33,7 @@ import {
   registerDevice,
   resendChallenge,
   startChallenge,
+  touchDevice,
 } from '../services/devices'
 import { isDeviceCode } from '../utils/device'
 import {
@@ -413,6 +414,7 @@ router.post(
         },
       })
       setRefreshCookie(res, next)
+      await touchDevice(session.device_id)
     }
 
     res.json(await buildAuthResponse(session.user_id, session.session_id))

@@ -1,16 +1,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { checkChallenge, type ChallengeDb } from '../src/services/devices'
+import { checkChallenge, resendChallenge, type ChallengeDb } from '../src/services/devices'
 import { deviceCodeHash } from '../src/utils/device'
 import { hashToken } from '../src/utils/jwt'
-import { DEVICE_CODE_MAX_ATTEMPTS } from '../src/config'
+import { DEVICE_CODE_MAX_ATTEMPTS, TTL } from '../src/config'
 
 const TOKEN = 'jeton-de-test'
 const GOOD = '123456'
 
 // Base en mémoire : chaque appel rend la main (comme une vraie requête SQL),
 // et updateMany avec { increment } est atomique comme en MySQL.
-function fakeDb() {
+function fakeDb(overrides: Record<string, unknown> = {}) {
   let row: any = {
     challenge_id: 1,
     user_id: 7,
@@ -20,12 +20,14 @@ function fakeDb() {
     sent_at: new Date(),
     expires_at: new Date(Date.now() + 60_000),
     user: { is_active: true },
+    ...overrides,
   }
   const tick = () => new Promise((r) => setImmediate(r))
   const matches = (where: any) =>
     row &&
     row.challenge_id === where.challenge_id &&
-    (where.attempts?.lt === undefined || row.attempts < where.attempts.lt)
+    (where.attempts?.lt === undefined || row.attempts < where.attempts.lt) &&
+    (where.sent_at === undefined || row.sent_at.getTime() === where.sent_at.getTime())
   const apply = (data: any) => {
     for (const [k, v] of Object.entries<any>(data)) {
       row[k] = v && typeof v === 'object' && 'increment' in v ? row[k] + v.increment : v
@@ -91,4 +93,54 @@ test('checkChallenge : des essais simultanés ne dépassent pas la limite', asyn
   const stillOpen = results.filter((r) => r.ok === false && r.code === 'DEVICE_CODE_INVALID').length
   assert.ok(stillOpen < DEVICE_CODE_MAX_ATTEMPTS, `${stillOpen} erreurs sans annulation`)
   assert.equal((await checkChallenge(req, GOOD, db)).ok, false, 'demande annulée')
+})
+
+test('resendChallenge : deux renvois simultanés n\'envoient qu\'un code, et il fonctionne', async () => {
+  const { db } = fakeDb({ sent_at: new Date(Date.now() - TTL.DEVICE_RESEND_MS - 1000) })
+  const sent: string[] = []
+  const send = async (_u: unknown, code: string) => {
+    sent.push(code)
+  }
+  const results = await Promise.all([
+    resendChallenge(req, db, send),
+    resendChallenge(req, db, send),
+  ])
+  assert.equal(results.filter((r) => r.ok).length, 1, 'un seul renvoi accepté')
+  assert.equal(sent.length, 1, 'un seul e-mail')
+  assert.deepEqual(await checkChallenge(req, sent[0], db), { ok: true, userId: 7 })
+})
+
+test('resendChallenge : refusé moins d\'une minute après l\'envoi', async () => {
+  const { db } = fakeDb()
+  const r = await resendChallenge(req, db, async () => {})
+  assert.equal(r.ok === false && r.code, 'DEVICE_RESEND_TOO_SOON')
+})
+
+test('cleanupDevices : un appareil inactif depuis un an est oublié, sauf s\'il a une session ouverte', async () => {
+  const now = new Date()
+  const old = new Date(now.getTime() - TTL.DEVICE_MS - 1000)
+  let devices = [
+    { device_id: 1, last_used_at: old, sessions: 0 }, // oublié
+    { device_id: 2, last_used_at: old, sessions: 1 }, // session encore rafraîchie
+    { device_id: 3, last_used_at: now, sessions: 0 }, // récent
+  ]
+  const db = {
+    deviceChallenges: { deleteMany: async () => ({ count: 0 }) },
+    devices: {
+      deleteMany: async ({ where }: any) => {
+        const before = devices.length
+        devices = devices.filter(
+          (d) =>
+            !(
+              d.last_used_at < where.last_used_at.lt &&
+              (where.sessions?.none === undefined || d.sessions === 0)
+            )
+        )
+        return { count: before - devices.length }
+      },
+    },
+  } as any
+  const { cleanupDevices } = await import('../src/services/devices')
+  await cleanupDevices(now, db)
+  assert.deepEqual(devices.map((d) => d.device_id), [2, 3])
 })
