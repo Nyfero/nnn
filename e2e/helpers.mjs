@@ -69,10 +69,10 @@ export class Client {
   // Appareil inconnu (202) : le code reçu par e-mail est saisi automatiquement,
   // sauf avec { confirmDevice: false } (tests du flux de confirmation).
   async login(email, password, { confirmDevice = true } = {}) {
-    const since = Date.now() - 50
+    const before = await mailCount(email)
     let r = await this.post('/api/core/auth/login', { email, password }, { auth: false })
     if (r.status === 202 && confirmDevice) {
-      const mail = await waitForMail(email, 'Code de connexion', since)
+      const mail = await waitForNewMail(email, 'Code de connexion', before)
       r = await this.post('/api/core/auth/device/confirm', { code: mail.code }, { auth: false })
     }
     if (r.status === 200) this.token = r.data.token
@@ -102,6 +102,28 @@ export async function waitForMail(to, subject, since = 0, timeoutMs = 8000) {
     await sleep(250)
   }
   throw new Error(`Aucun mail "${subject}" reçu par ${to} (backend mal configuré ou template manquant ?)`)
+}
+
+// Variantes sans horloge : on compare au nombre de mails déjà reçus (la boîte est
+// triée du plus récent au plus ancien). Insensible à un décalage d'horloge et aux
+// mails envoyés dans la même milliseconde que la mesure.
+export const mailCount = async (to) => (await mailbox(to)).length
+
+export async function waitForNewMail(to, subject, countBefore, timeoutMs = 8000) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    const box = await mailbox(to)
+    const mail = box.slice(0, box.length - countBefore).find((m) => m.subject.includes(subject))
+    if (mail) return mail
+    await sleep(250)
+  }
+  throw new Error(`Aucun nouveau mail "${subject}" reçu par ${to}`)
+}
+
+export async function expectNoNewMail(to, countBefore, waitMs = 1000) {
+  await sleep(waitMs)
+  const fresh = (await mailbox(to)).length - countBefore
+  assert.equal(fresh, 0, `Aucun mail attendu pour ${to}`)
 }
 
 export async function expectNoMail(to, since, waitMs = 1000) {

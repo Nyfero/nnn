@@ -23,6 +23,9 @@ import {
   decryptEntry,
   encryptEntry,
   expectNoMail,
+  expectNoNewMail,
+  mailCount,
+  waitForNewMail,
   parseLink,
   sleep,
   waitForMail,
@@ -377,7 +380,7 @@ test('12. connexion : mauvais mot de passe refusé, bon mot de passe -> clé ma�
 
 test('12b. nouvel appareil : code par e-mail lié au navigateur, appareils listés et révocables', async () => {
   const c = new Client('nouvel-appareil')
-  let since = Date.now() - 50
+  let before = await mailCount(USER.email)
   const pending = await c.login(USER.email, USER.password, { confirmDevice: false })
   expect(pending, 202)
   assert.equal(pending.data.code, 'DEVICE_CONFIRMATION_REQUIRED')
@@ -385,7 +388,7 @@ test('12b. nouvel appareil : code par e-mail lié au navigateur, appareils list�
   assert.equal(c.cookie('refreshToken'), undefined)
   assert.ok(c.cookie('deviceChallenge'), 'demande liée au navigateur')
 
-  const mail = await waitForMail(USER.email, 'Code de connexion', since)
+  const mail = await waitForNewMail(USER.email, 'Code de connexion', before)
   assert.match(mail.code, /^\d{6}$/)
 
   // Format invalide, mauvais code, bon code depuis un autre navigateur : refusés
@@ -406,10 +409,10 @@ test('12b. nouvel appareil : code par e-mail lié au navigateur, appareils list�
   expect(await c.post('/api/core/auth/device/confirm', { code: mail.code }, { auth: false }), 400, 'code à usage unique')
 
   // Appareil connu : connexion directe, sans nouveau mail
-  since = Date.now() - 50
+  before = await mailCount(USER.email)
   const again = await c.login(USER.email, USER.password, { confirmDevice: false })
   expect(again, 200)
-  await expectNoMail(USER.email, since, 500)
+  await expectNoNewMail(USER.email, before, 500)
 
   // Liste : uniquement les appareils du compte, celui-ci marqué
   const list = await c.get('/api/core/auth/devices')
