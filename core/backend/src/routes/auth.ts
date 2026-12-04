@@ -414,7 +414,7 @@ router.post(
         },
       })
       setRefreshCookie(res, next)
-      await touchDevice(session.device_id)
+      await touchDevice(req, res, session.device_id)
     }
 
     res.json(await buildAuthResponse(session.user_id, session.session_id))

@@ -213,13 +213,27 @@ export async function registerDevice(userId: number, req: Request, res: Response
   return device
 }
 
-// Un refresh de session compte comme une utilisation de l'appareil
-export async function touchDevice(deviceId: number | null) {
+// Un refresh de session compte comme une utilisation de l'appareil : sa date est
+// mise à jour et son cookie prolongé (s'il est bien celui de la session), pour
+// qu'un navigateur resté connecté ne redevienne jamais « inconnu ».
+export async function touchDevice(
+  req: Request,
+  res: Response,
+  deviceId: number | null,
+  db: Pick<typeof prisma, 'devices'> = prisma
+) {
   if (!deviceId) return
-  await prisma.devices.updateMany({
+  await db.devices.updateMany({
     where: { device_id: deviceId },
     data: { last_used_at: new Date() },
   })
+  const token = readCookie(req, DEVICE_COOKIE)
+  if (!token) return
+  const own = await db.devices.findFirst({
+    where: { device_id: deviceId, token_hash: hashToken(token) },
+    select: { device_id: true },
+  })
+  if (own) res.cookie(DEVICE_COOKIE, token, { ...baseCookie(), maxAge: TTL.DEVICE_MS })
 }
 
 // Appelé après la purge des sessions expirées : un appareil qui a encore une session

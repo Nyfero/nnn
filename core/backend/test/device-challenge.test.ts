@@ -144,3 +144,34 @@ test('cleanupDevices : un appareil inactif depuis un an est oublié, sauf s\'il 
   await cleanupDevices(now, db)
   assert.deepEqual(devices.map((d) => d.device_id), [2, 3])
 })
+
+test('touchDevice : un refresh prolonge le cookie de l\'appareil de la session, et seulement lui', async () => {
+  const { touchDevice } = await import('../src/services/devices')
+  const devices = [{ device_id: 4, token_hash: hashToken('jeton-appareil'), last_used_at: new Date(0) }]
+  const db = {
+    devices: {
+      updateMany: async ({ where, data }: any) => {
+        const d = devices.find((x) => x.device_id === where.device_id)
+        if (d) Object.assign(d, data)
+        return { count: d ? 1 : 0 }
+      },
+      findFirst: async ({ where }: any) =>
+        devices.find((x) => x.device_id === where.device_id && x.token_hash === where.token_hash) ?? null,
+    },
+  } as any
+  const run = async (cookie: string | undefined) => {
+    const set: any[] = []
+    const res = { cookie: (...a: any[]) => set.push(a) } as any
+    await touchDevice({ cookies: cookie ? { deviceToken: cookie } : {} } as any, res, 4, db)
+    return set
+  }
+
+  const renewed = await run('jeton-appareil')
+  assert.equal(renewed.length, 1)
+  assert.equal(renewed[0][0], 'deviceToken')
+  assert.equal(renewed[0][2].maxAge, TTL.DEVICE_MS)
+  assert.ok(devices[0].last_used_at.getTime() > 0, 'date mise à jour')
+
+  assert.equal((await run('jeton-d-un-autre-appareil')).length, 0, 'cookie étranger non prolongé')
+  assert.equal((await run(undefined)).length, 0)
+})
