@@ -74,7 +74,7 @@ l'animation redémarre au changement d'application (positions aléatoires : l'ef
 
 ### Confirmation des nouveaux appareils
 
-Un navigateur confirmé garde un cookie `deviceToken` (aléatoire, `HttpOnly`, `SameSite=Strict`, limité à `/api/core/auth`, 1 an glissant) ; seul son hash est en base (`devices`). À la connexion, si ce cookie manque ou n'appartient pas au compte, le core répond `202 { code: "DEVICE_CONFIRMATION_REQUIRED" }` sans créer de session, pose un cookie `deviceChallenge` (15 min) et envoie un code à 6 chiffres par e-mail. Le code n'est accepté que dans le navigateur qui porte ce cookie (`code_hash = sha256(jeton:code)`), 5 essais maximum, un renvoi par minute. Une session est rattachée à son appareil : oublier l'appareil la ferme (cascade).
+Un navigateur confirmé garde un cookie `deviceToken` (aléatoire, `HttpOnly`, `SameSite=Strict`, limité à `/api/core/auth`, 1 an glissant) ; seul son hash est en base (`devices`). À la connexion, si ce cookie manque ou n'appartient pas au compte, le core répond `202 { code: "DEVICE_CONFIRMATION_REQUIRED" }` sans créer de session, pose un cookie `deviceChallenge` (15 min) et envoie un code à 6 chiffres par e-mail. Le code n'est accepté que dans le navigateur qui porte ce cookie (`code_hash = sha256(jeton:code)`), 5 essais maximum, un renvoi par minute. Une session est rattachée à son appareil : oublier l'appareil la ferme (cascade). Chaque utilisation (connexion, refresh) enregistre l'IP et la localisation (`Cf-Ipcity`, `Cf-Region`, `Cf-Ipcountry`, que Caddy supprime pour toute requête ne venant pas du tunnel), affichées à l'utilisateur seulement.
 
 Un module expose `DELETE /api/<id>/internal/users/:user_id` (header `X-Module-Secret`) pour purger les données d'un utilisateur supprimé.
 

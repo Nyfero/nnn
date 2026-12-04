@@ -315,6 +315,8 @@ router.get(
         name: d.name,
         created_at: d.created_at,
         last_used_at: d.last_used_at,
+        last_ip: d.last_ip,
+        last_location: d.last_location,
         current: d.device_id === current?.device_id,
       }))
     )

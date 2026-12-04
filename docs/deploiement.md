@@ -31,6 +31,8 @@ Alternative aux ports 80/443 ouverts : un conteneur `cloudflared` ouvre une conn
 docker compose -f docker-compose.yml -f docker-compose.tunnel.yml up -d --build
 ```
 
+Pour afficher la ville et la région des connexions dans **Profil > Appareils connus**, activez dans Cloudflare **Rules > Settings > Managed Transforms > Add visitor location headers** (sinon seul le pays est connu). Sans tunnel, seule l'adresse IP est affichée.
+
 Caddy n'écoute plus que sur `127.0.0.1:8080` (accès de secours depuis le serveur ou par tunnel SSH) et le pare-feu peut rester fermé en entrée (`sudo ufw allow OpenSSH` suffit). Caddy ne croit l'IP réelle du visiteur (`Cf-Connecting-Ip`) que lorsqu'elle vient du réseau `tunnel` (`172.31.250.0/29`) : changez ce sous-réseau dans les deux fichiers s'il est déjà pris.
 
 À savoir : Cloudflare termine le TLS et voit donc le trafic en clair (les données des modules restent chiffrées dans le navigateur, mais pas les cookies ni les métadonnées), et l'accès externe dépend de Cloudflare.

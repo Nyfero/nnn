@@ -2,7 +2,13 @@ import type { Request, Response } from 'express'
 import prisma from '../prisma'
 import { DEVICE_CODE_MAX_ATTEMPTS, TTL } from '../config'
 import { hashToken, randomToken } from '../utils/jwt'
-import { deviceCodeHash, deviceLabel, generateDeviceCode } from '../utils/device'
+import {
+  connectionIp,
+  connectionLocation,
+  deviceCodeHash,
+  deviceLabel,
+  generateDeviceCode,
+} from '../utils/device'
 import { sendDeviceCodeToUser } from './email/email'
 
 // Cookie longue durée qui identifie un navigateur confirmé
@@ -16,6 +22,12 @@ const baseCookie = () => ({
   secure: process.env.NODE_ENV === 'production',
   sameSite: 'strict' as const,
   path: COOKIE_PATH,
+})
+
+// Provenance enregistrée à chaque utilisation de l'appareil
+const origin = (req: Request) => ({
+  last_ip: connectionIp(req.ip),
+  last_location: connectionLocation(req.headers ?? {}),
 })
 
 const readCookie = (req: Request, name: string): string | null => {
@@ -36,7 +48,11 @@ export async function recognizeDevice(req: Request, res: Response, userId: numbe
   if (!device) return null
   await prisma.devices.update({
     where: { device_id: device.device_id },
-    data: { last_used_at: new Date(), name: deviceLabel(req.headers['user-agent']) },
+    data: {
+      last_used_at: new Date(),
+      name: deviceLabel(req.headers['user-agent']),
+      ...origin(req),
+    },
   })
   res.cookie(DEVICE_COOKIE, token, { ...baseCookie(), maxAge: TTL.DEVICE_MS })
   return device
@@ -207,6 +223,7 @@ export async function registerDevice(userId: number, req: Request, res: Response
       user_id: userId,
       token_hash: hashToken(token),
       name: deviceLabel(req.headers['user-agent']),
+      ...origin(req),
     },
   })
   res.cookie(DEVICE_COOKIE, token, { ...baseCookie(), maxAge: TTL.DEVICE_MS })
@@ -225,7 +242,7 @@ export async function touchDevice(
   if (!deviceId) return
   await db.devices.updateMany({
     where: { device_id: deviceId },
-    data: { last_used_at: new Date() },
+    data: { last_used_at: new Date(), ...origin(req) },
   })
   const token = readCookie(req, DEVICE_COOKIE)
   if (!token) return

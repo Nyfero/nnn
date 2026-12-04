@@ -21,40 +21,49 @@
           <span v-if="d.current" class="badge">cet appareil</span>
         </p>
         <p class="device-meta">
-          Dernière connexion le {{ formatDate(d.last_used_at) }} · ajouté le
-          {{ formatDate(d.created_at) }}
+          Dernière connexion le {{ formatDate(d.last_used_at) }}
+          <template v-if="d.last_location"> · {{ d.last_location }}</template>
         </p>
       </div>
-      <button
-        class="themed-button button-danger device-btn"
-        :disabled="removing === d.device_id"
-        @click="forget(d)"
-      >
-        {{ confirming === d.device_id ? 'Confirmer' : 'Oublier' }}
+      <button class="themed-button button-danger device-btn" @click="openForget(d)">
+        Oublier
       </button>
     </li>
   </ul>
-  <p v-if="actionError" class="form-error">{{ actionError }}</p>
+
+  <ForgetDeviceModal
+    v-if="selected"
+    :device="selected"
+    :loading="removing"
+    :error="actionError"
+    @close="closeForget"
+    @confirm="forget"
+  />
 </template>
 
 <script setup>
 import { onMounted, ref } from 'vue'
 import api from '@/services/api'
 import { useProfile } from './useProfile'
+import ForgetDeviceModal from '@/components/modals/ForgetDeviceModal.vue'
+import { deviceIcon, formatDate } from '@/utils/devices'
 
 const { logout } = useProfile()
 const devices = ref([])
 const loading = ref(true)
 const loadError = ref('')
 const actionError = ref('')
-const confirming = ref(null) // premier clic : demande confirmation
-const removing = ref(null)
+const selected = ref(null) // appareil affiché dans la fenêtre de confirmation
+const removing = ref(false)
 
-const formatDate = (iso) =>
-  new Date(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' })
+function openForget(device) {
+  actionError.value = ''
+  selected.value = device
+}
 
-const deviceIcon = (name) =>
-  /Android|iOS/.test(name) ? 'smartphone' : /iPadOS/.test(name) ? 'tablet' : 'computer'
+function closeForget() {
+  if (!removing.value) selected.value = null
+}
 
 async function load() {
   loading.value = true
@@ -69,23 +78,20 @@ async function load() {
   }
 }
 
-async function forget(device) {
-  if (confirming.value !== device.device_id) {
-    confirming.value = device.device_id
-    return
-  }
-  removing.value = device.device_id
+async function forget() {
+  const device = selected.value
+  removing.value = true
   actionError.value = ''
   try {
     await api.delete(`/auth/devices/${device.device_id}`)
     // Oublier cet appareil ferme la session en cours
     if (device.current) return await logout()
     devices.value = devices.value.filter((d) => d.device_id !== device.device_id)
+    selected.value = null
   } catch (e) {
     actionError.value = e.response?.data?.error ?? 'Une erreur est survenue'
   } finally {
-    removing.value = null
-    confirming.value = null
+    removing.value = false
   }
 }
 

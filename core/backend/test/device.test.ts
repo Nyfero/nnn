@@ -70,3 +70,29 @@ test('confirmation d\'appareil : durées et limites cohérentes', () => {
   assert.ok(TTL.DEVICE_MS >= 30 * 24 * 60 * 60 * 1000)
   assert.ok(DEVICE_CODE_MAX_ATTEMPTS >= 3 && DEVICE_CODE_MAX_ATTEMPTS <= 10)
 })
+
+test('connectionLocation : ville, région et pays (en-têtes Cloudflare)', async () => {
+  const { connectionLocation } = await import('../src/utils/device')
+  // Node lit les en-têtes en latin-1 : on simule l'UTF-8 envoyé par Cloudflare
+  const latin1 = (s: string) => Buffer.from(s, 'utf8').toString('latin1')
+  assert.equal(
+    connectionLocation({ 'cf-ipcity': 'Paris', 'cf-region': latin1('Île-de-France'), 'cf-ipcountry': 'FR' }),
+    'Paris, Île-de-France, France'
+  )
+  assert.equal(connectionLocation({ 'cf-ipcountry': 'DE' }), 'Allemagne')
+  assert.equal(connectionLocation({ 'cf-ipcountry': 'T1' }), 'réseau Tor')
+  assert.equal(connectionLocation({ 'cf-ipcountry': 'XX' }), null)
+  assert.equal(connectionLocation({}), null)
+  assert.equal(connectionLocation({ 'cf-ipcity': 'Monaco', 'cf-region': 'Monaco', 'cf-ipcountry': 'MC' }), 'Monaco, Monaco')
+  assert.equal(connectionLocation({ 'cf-ipcity': '<script>x' }), 'scriptx', 'balises retirées')
+  assert.ok(connectionLocation({ 'cf-ipcity': 'a'.repeat(500), 'cf-region': 'b'.repeat(500) })!.length <= 150)
+})
+
+test('connectionIp : IPv4, IPv6, IPv4 mappée ; le reste est ignoré', async () => {
+  const { connectionIp } = await import('../src/utils/device')
+  assert.equal(connectionIp('203.0.113.7'), '203.0.113.7')
+  assert.equal(connectionIp('::ffff:203.0.113.7'), '203.0.113.7')
+  assert.equal(connectionIp('2001:db8::1'), '2001:db8::1')
+  assert.equal(connectionIp(undefined), null)
+  assert.equal(connectionIp('pas une ip'), null)
+})

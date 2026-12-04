@@ -29,6 +29,13 @@
 		-Server
 	}
 
+	# En-têtes de localisation de Cloudflare : crus seulement s'ils viennent du tunnel
+	@notTunnel not remote_ip 172.31.250.0/29
+	request_header @notTunnel -Cf-Ipcountry
+	request_header @notTunnel -Cf-Ipcity
+	request_header @notTunnel -Cf-Region
+	request_header @notTunnel -Cf-Connecting-Ip
+
 	# Routes réservées aux appels entre services (core <-> modules) : jamais exposées
 	@internal path_regexp ^/api/[^/]+/internal(/|$)
 	handle @internal {
