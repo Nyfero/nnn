@@ -101,6 +101,27 @@
             <p class="info-text small">
               Le code expire dans 15 minutes. Pensez à vérifier vos spams.
             </p>
+            <details class="device-help">
+              <summary>Ce code vous est demandé à chaque connexion ?</summary>
+              <p>
+                Votre navigateur efface probablement ses cookies à la fermeture,
+                et oublie donc que cet appareil a été confirmé. Ajoutez une exception
+                pour ce site :
+              </p>
+              <ul>
+                <li>
+                  <strong>Firefox</strong> : Paramètres › Vie privée et sécurité ›
+                  Cookies et données de sites › Gérer les exceptions › ajouter ce site
+                  en « Autoriser ».
+                </li>
+                <li>
+                  <strong>Chrome / Edge</strong> : Paramètres › Confidentialité ›
+                  Cookies › « Sites toujours autorisés à utiliser des cookies » ›
+                  ajouter ce site.
+                </li>
+                <li>Évitez aussi la navigation privée sur vos appareils habituels.</li>
+              </ul>
+            </details>
             <p v-if="errorMessage" class="form-error">{{ errorMessage }}</p>
             <p v-if="infoMessage" class="form-info">{{ infoMessage }}</p>
             <div class="login-footer">
@@ -356,6 +377,21 @@ async function handleForgotPassword() {
 }
 .small {
   font-size: 13px;
+}
+.device-help {
+  font-size: 13px;
+  color: var(--mp-muted);
+}
+.device-help summary {
+  cursor: pointer;
+  color: var(--mp-accent-text);
+}
+.device-help p,
+.device-help ul {
+  margin: 6px 0 0;
+}
+.device-help ul {
+  padding-left: 18px;
 }
 .form-info {
   color: var(--mp-accent-text);
