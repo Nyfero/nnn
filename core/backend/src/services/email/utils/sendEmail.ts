@@ -47,7 +47,13 @@ export async function sendEmail(
 ) {
   // Tests de bout en bout : le mail est capturé en mémoire, rien n'est envoyé
   if (process.env.E2E_MODE === 'true') {
-    captureMail({ to, subject, links: extractLinks(html) })
+    const code = templateVariables?.code
+    captureMail({
+      to,
+      subject,
+      links: extractLinks(html),
+      ...(code !== undefined && { code: String(code) }),
+    })
     return
   }
 
@@ -58,6 +64,13 @@ export async function sendEmail(
       subject,
       template: { id: templateId, variables: templateVariables ?? {} },
     })
+    if (error) throw new Error(`Resend : ${error.message}`)
+    return
+  }
+
+  // Production sans template Resend : envoi du HTML rendu localement
+  if (isProd) {
+    const { error } = await getResend().emails.send({ from: sender, to, subject, html })
     if (error) throw new Error(`Resend : ${error.message}`)
     return
   }

@@ -17,6 +17,26 @@ sudo ufw allow OpenSSH && sudo ufw allow 80,443/tcp && sudo ufw enable
 
 Ne publiez jamais les ports MySQL (3306), du core (3000) ni du module : **n'utilisez pas** `docker-compose.dev.yml` ni `docker-compose.e2e.yml` en production.
 
+## 1 bis. Sans ouvrir de port : Cloudflare Tunnel
+
+Alternative aux ports 80/443 ouverts : un conteneur `cloudflared` ouvre une connexion **sortante** vers Cloudflare, qui relaie les visiteurs jusqu'à Caddy. Ni redirection de port sur la box, ni IP publique exposée.
+
+1. Le DNS du domaine doit être géré par Cloudflare (plan gratuit).
+2. Dashboard Cloudflare > **Zero Trust > Networks > Tunnels** : créez un tunnel (type `cloudflared`), copiez son jeton dans `TUNNEL_TOKEN` du `.env`.
+3. Dans le tunnel, ajoutez un **Public hostname** : `myprout.fr` → service `HTTP`, URL `proxy:80`.
+4. Dans le `.env` : `SITE_ADDRESS=:80` (Cloudflare fournit le HTTPS ; Caddy reste en HTTP sur le réseau interne) et `FRONTEND_URL=https://myprout.fr`.
+5. Lancez avec le fichier `docker-compose.tunnel.yml` (à ajouter à **toutes** les commandes `docker compose` de ce guide) :
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.tunnel.yml up -d --build
+```
+
+Pour afficher la ville et la région des connexions dans **Profil > Appareils connus**, activez dans Cloudflare **Rules > Settings > Managed Transforms > Add visitor location headers** (sinon seul le pays est connu). Sans tunnel, seule l'adresse IP est affichée.
+
+Caddy n'écoute plus que sur `127.0.0.1:8080` (accès de secours depuis le serveur ou par tunnel SSH) et le pare-feu peut rester fermé en entrée (`sudo ufw allow OpenSSH` suffit). Caddy ne croit l'IP réelle du visiteur (`Cf-Connecting-Ip`) que lorsqu'elle vient du réseau `tunnel` (`172.31.250.0/29`) : changez ce sous-réseau dans les deux fichiers s'il est déjà pris.
+
+À savoir : Cloudflare termine le TLS et voit donc le trafic en clair (les données des modules restent chiffrées dans le navigateur, mais pas les cookies ni les métadonnées), et l'accès externe dépend de Cloudflare.
+
 ## 2. Configuration (`.env`)
 
 ```bash
@@ -30,12 +50,13 @@ Valeurs de production :
 | ------------------------------------- | -------------------------------------------------------------------------------- |
 | `NODE_ENV`                            | `production` (obligatoire : active les cookies `Secure` et les templates Resend) |
 | `SITE_ADDRESS`                        | `myprout.fr` (votre domaine, sans `https://`)                                    |
-| `FRONTEND_URL`                        | `https://myprout.fr` (utilisé dans les liens des emails)                         |
+| `FRONTEND_URL`                        | `https://myprout.fr` (liens des emails ; domaine et origine des passkeys)        |
 | `*_DB_PASSWORD`, `*_DB_ROOT_PASSWORD` | aléatoires : `openssl rand -hex 24`                                              |
 | `MODULE_SECRET_PASSWORDS`             | aléatoire : `openssl rand -hex 32`                                               |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD`       | compte administrateur créé au premier démarrage                                  |
 | `RESEND_API_KEY`                      | clé API Resend                                                                   |
 | `LOGO_DEV_TOKEN`                      | optionnel (logos des sites)                                                      |
+| `TUNNEL_TOKEN`                        | optionnel : jeton Cloudflare Tunnel (voir §1 bis)                                |
 | `E2E_TOKEN`                           | **laisser vide**                                                                 |
 
 Dans le `.env`, doublez les `$` (`$$`) et mettez la valeur entre guillemets si elle contient `#`. Le fichier ne doit jamais être commité (déjà dans `.gitignore`).
@@ -57,6 +78,8 @@ En production, les emails passent par des **templates Resend** (en développemen
 | `password-reset`          | `firstName`, `recoveryURL`                           |
 
 Publiez chaque template dans Resend avant le premier test.
+
+Le code de confirmation d'un nouvel appareil (`DeviceCode.html`) n'a pas de template Resend : son HTML est envoyé tel quel, rien à créer.
 
 ## 4. Premier déploiement
 

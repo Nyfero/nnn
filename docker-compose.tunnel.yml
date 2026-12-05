@@ -1,0 +1,29 @@
+# Publication via Cloudflare Tunnel : aucun port ouvert sur la box.
+#   docker compose -f docker-compose.yml -f docker-compose.tunnel.yml up -d
+# cloudflared ouvre une connexion sortante vers Cloudflare, qui relaie les visiteurs
+# jusqu'à Caddy. Dans le dashboard Cloudflare (Zero Trust > Networks > Tunnels),
+# le hostname public pointe vers http://proxy:80. Voir docs/deploiement.md.
+services:
+  proxy:
+    # Plus rien n'écoute vers l'extérieur ; accès de secours depuis la machine
+    # elle-même (ou par un tunnel SSH) sur le port 8080.
+    ports: !override
+      - '127.0.0.1:8080:80'
+    networks: [edge, tunnel, browser-slot-1, browser-slot-2]
+
+  cloudflared:
+    image: cloudflare/cloudflared:2026.10.0
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      # Jeton du tunnel, à définir dans .env (jamais commité)
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:?TUNNEL_TOKEN manquant dans .env}
+    depends_on: [proxy]
+    networks: [tunnel]
+
+networks:
+  # Sous-réseau fixe : Caddy ne fait confiance qu'à lui pour l'IP réelle (voir proxy/Caddyfile)
+  tunnel:
+    ipam:
+      config:
+        - subnet: 172.31.250.0/29

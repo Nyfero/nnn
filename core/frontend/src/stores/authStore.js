@@ -1,4 +1,5 @@
 import { defineStore } from 'pinia'
+import { startAuthentication } from '@simplewebauthn/browser'
 import api from '@/services/api'
 import { applyAccent } from '@myprout/ui'
 import {
@@ -56,8 +57,38 @@ export const useAuthStore = defineStore('auth', {
       }
     },
 
+    // Appareil inconnu : renvoie { deviceConfirmation: true, passkey, emailSent }.
+    // La connexion se termine alors par confirmDevice() (code reçu par e-mail)
+    // ou confirmWithPasskey().
     async login(email, password) {
-      const { data } = await api.post('/auth/login', { email, password })
+      const { status, data } = await api.post('/auth/login', { email, password })
+      if (status === 202 && data?.code === 'DEVICE_CONFIRMATION_REQUIRED') {
+        return { deviceConfirmation: true, passkey: !!data.passkey, emailSent: data.emailSent !== false }
+      }
+      await this.openSession(data, password)
+      return { deviceConfirmation: false }
+    },
+
+    // Passkey de l'appareil (Windows Hello, Touch ID, gestionnaire de mots de passe…)
+    async confirmWithPasskey(password) {
+      const { data: optionsJSON } = await api.post('/auth/device/passkey/options')
+      const response = await startAuthentication({ optionsJSON })
+      const { data } = await api.post('/auth/device/passkey', { response })
+      await this.openSession(data, password)
+    },
+
+    // Code reçu par e-mail pour un nouvel appareil ; le mot de passe saisi juste avant
+    // sert à déverrouiller la clé maître, comme pour une connexion normale.
+    async confirmDevice(code, password) {
+      const { data } = await api.post('/auth/device/confirm', { code })
+      await this.openSession(data, password)
+    },
+
+    async resendDeviceCode() {
+      await api.post('/auth/device/resend')
+    },
+
+    async openSession(data, password) {
       try {
         await unlockMasterKey(password, data.user)
       } catch (e) {

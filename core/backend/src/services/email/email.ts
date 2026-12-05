@@ -6,17 +6,19 @@ const isProd = process.env.NODE_ENV === 'production'
 interface Mail {
   to: string
   title: string
-  prodTemplate: string // identifiant du template Resend
+  // Identifiant du template Resend. Sans template, le HTML local est envoyé tel quel
+  // (y compris en production).
+  prodTemplate?: string
   devTemplate: string // nom du fichier HTML local
   variables: Record<string, string | number>
 }
 
 async function send({ to, title, prodTemplate, devTemplate, variables }: Mail) {
-  if (isProd) {
+  if (isProd && prodTemplate) {
     return sendEmail(to, title, '', prodTemplate, variables)
   }
   const html = replaceVariables(await loadEmailTemplate(devTemplate), variables)
-  return sendEmail(to, title, html)
+  return sendEmail(to, title, html, undefined, variables)
 }
 
 type MailUser = { firstName: string; lastName?: string; email: string; created_at?: Date }
@@ -87,6 +89,21 @@ export function sendRecoveryToUser(user: MailUser, token: string) {
     variables: {
       firstName: user.firstName,
       recoveryURL: `${process.env.FRONTEND_URL}/login?token=${token}&mode=reset`,
+    },
+  })
+}
+
+// NOUVEL APPAREIL : code de confirmation (HTML local, pas de template Resend à créer)
+export function sendDeviceCodeToUser(user: MailUser, code: string, device: string) {
+  return send({
+    to: user.email,
+    title: 'Code de connexion : nouvel appareil',
+    devTemplate: 'DeviceCode',
+    variables: {
+      firstName: user.firstName,
+      code,
+      device,
+      date: new Date().toLocaleString('fr-FR', { timeZone: 'Europe/Paris' }),
     },
   })
 }

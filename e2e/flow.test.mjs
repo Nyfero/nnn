@@ -23,6 +23,9 @@ import {
   decryptEntry,
   encryptEntry,
   expectNoMail,
+  expectNoNewMail,
+  mailCount,
+  waitForNewMail,
   parseLink,
   sleep,
   waitForMail,
@@ -373,6 +376,57 @@ test('12. connexion : mauvais mot de passe refusé, bon mot de passe -> clé ma�
 
   // Un utilisateur simple n'accède pas à l'administration
   expect(await s.user.get('/api/core/admin/pending-users'), 403)
+})
+
+test('12b. nouvel appareil : code par e-mail lié au navigateur, appareils listés et révocables', async () => {
+  const c = new Client('nouvel-appareil')
+  let before = await mailCount(USER.email)
+  const pending = await c.login(USER.email, USER.password, { confirmDevice: false })
+  expect(pending, 202)
+  assert.equal(pending.data.code, 'DEVICE_CONFIRMATION_REQUIRED')
+  assert.equal(pending.data.token, undefined, 'aucune session avant confirmation')
+  assert.equal(c.cookie('refreshToken'), undefined)
+  assert.ok(c.cookie('deviceChallenge'), 'demande liée au navigateur')
+
+  const mail = await waitForNewMail(USER.email, 'Code de connexion', before)
+  assert.match(mail.code, /^\d{6}$/)
+
+  // Format invalide, mauvais code, bon code depuis un autre navigateur : refusés
+  expect(await c.post('/api/core/auth/device/confirm', { code: 'abc' }, { auth: false }), 400)
+  const wrong = String((Number(mail.code) + 1) % 1_000_000).padStart(6, '0')
+  expect(await c.post('/api/core/auth/device/confirm', { code: wrong }, { auth: false }), 401)
+  expect(await new Client().post('/api/core/auth/device/confirm', { code: mail.code }, { auth: false }), 400)
+  // Renvoi limité à un par minute
+  expect(await c.post('/api/core/auth/device/resend', {}, { auth: false }), 429)
+
+  const ok = await c.post('/api/core/auth/device/confirm', { code: mail.code }, { auth: false })
+  expect(ok, 200)
+  assert.ok(c.cookie('deviceToken'), 'appareil mémorisé')
+  assert.ok(
+    ok.setCookies.some((x) => x.startsWith('deviceToken=') && /httponly/i.test(x) && /samesite=strict/i.test(x)),
+    'cookie d\'appareil HttpOnly + SameSite=Strict'
+  )
+  expect(await c.post('/api/core/auth/device/confirm', { code: mail.code }, { auth: false }), 400, 'code à usage unique')
+
+  // Appareil connu : connexion directe, sans nouveau mail
+  before = await mailCount(USER.email)
+  const again = await c.login(USER.email, USER.password, { confirmDevice: false })
+  expect(again, 200)
+  await expectNoNewMail(USER.email, before, 500)
+
+  // Liste : uniquement les appareils du compte, celui-ci marqué
+  const list = await c.get('/api/core/auth/devices')
+  expect(list, 200)
+  const current = list.data.find((d) => d.current)
+  assert.ok(current, 'appareil courant signalé')
+  assert.ok(!('token_hash' in current), 'aucun hash exposé')
+  expect(await s.admin.del(`/api/core/auth/devices/${current.device_id}`), 404, 'appareil d\'un autre compte')
+  expect(await c.del('/api/core/auth/devices/abc'), 400)
+
+  // Oublier l'appareil ferme sa session ; la connexion suivante redemande un code
+  expect(await c.del(`/api/core/auth/devices/${current.device_id}`), 200)
+  expect(await c.get('/api/core/auth/devices'), 401, 'session de l\'appareil oublié fermée')
+  expect(await c.login(USER.email, USER.password, { confirmDevice: false }), 202)
 })
 
 // ═════════════════════════ 5. Rôles et accès aux modules ═════════════════════════

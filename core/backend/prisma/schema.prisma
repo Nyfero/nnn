@@ -32,10 +32,13 @@ model users {
   // Préférence d'interface : couleur d'accent "#rrggbb" (null = violet par défaut)
   theme_accent String? @db.VarChar(7)
 
-  tokens      tokens[]
-  sessions    sessions[]
-  userRoles   userRoles[]
-  userModules userModules[]
+  tokens           tokens[]
+  sessions         sessions[]
+  userRoles        userRoles[]
+  userModules      userModules[]
+  devices          devices[]
+  passkeys         passkeys[]
+  deviceChallenges deviceChallenges[]
 }
 
 // Tokens à usage unique, aléatoires, stockés hachés
@@ -59,9 +62,66 @@ model sessions {
   rotated_at        DateTime?
   created_at        DateTime  @default(now())
   expires_at        DateTime
+  // Appareil confirmé à l'origine de la session : révoquer l'appareil la ferme
+  device_id         Int?
   user              users     @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
+  device            devices?  @relation(fields: [device_id], references: [device_id], onDelete: Cascade)
 
   @@index([prev_refresh_hash])
+  @@index([user_id])
+  @@index([device_id])
+}
+
+// Appareils (navigateurs) confirmés par e-mail. Le navigateur garde un jeton
+// aléatoire dans un cookie HttpOnly ; seul son hash est stocké.
+model devices {
+  device_id     Int        @id @default(autoincrement())
+  user_id       Int
+  token_hash    String     @unique @db.VarChar(64)
+  name          String     @db.VarChar(100) // déduit du user-agent, ex. « Firefox sur Windows »
+  created_at    DateTime   @default(now())
+  last_used_at  DateTime   @default(now())
+  // Provenance de la dernière utilisation (affichée à l'utilisateur, jamais utilisée pour décider)
+  last_ip       String?    @db.VarChar(45)
+  last_location String?    @db.VarChar(150) // « Paris, Île-de-France, France » (en-têtes Cloudflare)
+  user          users      @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
+  sessions      sessions[]
+  passkeys      passkeys[]
+
+  @@index([user_id])
+}
+
+// Passkey (WebAuthn) créée depuis un appareil confirmé : elle le fait reconnaître même
+// si le navigateur a effacé ses cookies. Seule la clé publique est stockée.
+model passkeys {
+  passkey_id    Int       @id @default(autoincrement())
+  user_id       Int
+  device_id     Int
+  credential_id String    @unique @db.VarChar(255) // base64url
+  public_key    Bytes     @db.Blob
+  counter       Int       @default(0) @db.UnsignedInt
+  transports    String?   @db.VarChar(191) // « internal,hybrid »
+  created_at    DateTime  @default(now())
+  last_used_at  DateTime?
+  user          users     @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
+  device        devices   @relation(fields: [device_id], references: [device_id], onDelete: Cascade)
+
+  @@index([user_id])
+  @@index([device_id])
+}
+
+// Connexion en attente depuis un appareil inconnu : code envoyé par e-mail,
+// à saisir dans le navigateur qui porte le cookie de la demande.
+model deviceChallenges {
+  challenge_id   Int      @id @default(autoincrement())
+  user_id        Int
+  challenge_hash String   @unique @db.VarChar(64) // hash du jeton du cookie
+  code_hash      String   @db.VarChar(64) // hash(jeton + code) : inexploitable sans le cookie
+  attempts       Int      @default(0)
+  sent_at        DateTime @default(now())
+  expires_at     DateTime
+  user           users    @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
+
   @@index([user_id])
 }
 

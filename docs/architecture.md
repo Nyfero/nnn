@@ -57,6 +57,8 @@ l'animation redémarre au changement d'application (positions aléatoires : l'ef
 | ------------------------------------------------------------------------------------------------------------ | -------------------- | ------------------------------------------------------------------ |
 | `POST /auth/register`, `/verify-email`, `/activate`                                                          | public               | inscription, activation (le client envoie les blobs de clé maître) |
 | `POST /auth/login`, `/refresh`, `/logout`                                                                    | public               | sessions (cookie refresh limité à `/api/core/auth`)                |
+| `POST /auth/device/confirm`, `POST /auth/device/resend`                                                     | public (cookie)      | nouvel appareil : code à 6 chiffres reçu par e-mail (voir ci-dessous) |
+| `GET /auth/devices`, `DELETE /auth/devices/:id`                                                              | user                 | appareils connus ; en oublier un ferme ses sessions                |
 | `PUT /auth/password`, `POST /auth/password/verify`                                                           | user                 | changement de mot de passe (blob rechiffré par le client)          |
 | `PUT /auth/preferences`                                                                                      | user                 | couleur d'accent `{ theme_accent: "#rrggbb" \| null }`             |
 | `POST /auth/password/forgot`, `GET /auth/recovery`, `POST /auth/recovery/verify`, `PUT /auth/password/reset` | public               | reset en 3 étapes                                                  |
@@ -69,6 +71,12 @@ l'animation redémarre au changement d'application (positions aléatoires : l'ef
 | `PATCH /admin/roles/:id`                                                                                     | admin                | droits et quota des rôles                                          |
 | `PUT /admin/roles/:id/modules`                                                                               | admin                | droits et quota des rôles                                          |
 | `PUT /admin/users/:id/roles`                                                                                 | admin                | attribution des rôles                                              |
+
+### Confirmation des nouveaux appareils
+
+Un navigateur confirmé garde un cookie `deviceToken` (aléatoire, `HttpOnly`, `SameSite=Strict`, limité à `/api/core/auth`, 1 an glissant) ; seul son hash est en base (`devices`). À la connexion, si ce cookie manque ou n'appartient pas au compte, le core répond `202 { code: "DEVICE_CONFIRMATION_REQUIRED" }` sans créer de session, pose un cookie `deviceChallenge` (15 min) et envoie un code à 6 chiffres par e-mail. Le code n'est accepté que dans le navigateur qui porte ce cookie (`code_hash = sha256(jeton:code)`), 5 essais maximum, un renvoi par minute. Une session est rattachée à son appareil : oublier l'appareil la ferme (cascade). Chaque utilisation (connexion, refresh) enregistre l'IP et la localisation (`Cf-Ipcity`, `Cf-Region`, `Cf-Ipcountry`, que Caddy supprime pour toute requête ne venant pas du tunnel), affichées à l'utilisateur seulement.
+
+**Passkeys** (`passkeys`, `@simplewebauthn`) : depuis le profil, l'appareil courant peut créer une passkey (`POST /auth/passkeys/options` puis `POST /auth/passkeys`, seule la clé publique est stockée). Elle survit au nettoyage des cookies : à la connexion, si le compte a une passkey, le `202` indique `passkey: true` et **aucun mail n'est envoyé** ; le navigateur signe le défi (`POST /auth/device/passkey/options` puis `POST /auth/device/passkey`), l'appareil d'origine reçoit un nouveau `deviceToken` (pas de doublon dans la liste). Le code par e-mail reste disponible via `/auth/device/resend`. Le mot de passe reste exigé : il déverrouille la clé maître. Domaine WebAuthn : celui de `FRONTEND_URL` (forçable avec `WEBAUTHN_RP_ID`).
 
 Un module expose `DELETE /api/<id>/internal/users/:user_id` (header `X-Module-Secret`) pour purger les données d'un utilisateur supprimé.
 

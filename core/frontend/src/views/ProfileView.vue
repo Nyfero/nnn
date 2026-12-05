@@ -3,6 +3,7 @@
     <div class="themed-card profile-col"><Profile /></div>
     <div class="themed-card profile-col"><ManagedAccount /></div>
     <div class="themed-card profile-col"><Security /></div>
+    <div class="themed-card profile-col profile-wide"><Devices /></div>
     <div class="themed-card profile-col profile-wide"><Appearance /></div>
   </div>
 </template>
@@ -12,6 +13,7 @@ import Profile from '@/components/profile/Profile.vue'
 import ManagedAccount from '@/components/profile/ManagedAccount.vue'
 import Security from '@/components/profile/Security.vue'
 import Appearance from '@/components/profile/Appearance.vue'
+import Devices from '@/components/profile/Devices.vue'
 </script>
 
 <style scoped>

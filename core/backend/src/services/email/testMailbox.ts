@@ -4,6 +4,7 @@ export interface CapturedMail {
   to: string
   subject: string
   links: string[]
+  code?: string // code de confirmation d'appareil
   at: number
 }
 
