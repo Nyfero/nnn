@@ -79,7 +79,39 @@
           <div class="login-header">
             <h2 class="themed-h2">Nouvel appareil</h2>
           </div>
-          <form class="login-body" @submit.prevent="onConfirmDevice">
+          <!-- Compte avec passkey : proposée d'abord, code par e-mail en secours -->
+          <div v-if="!codeRequested" class="login-body">
+            <p class="info-text">
+              Nous ne reconnaissons pas ce navigateur. Confirmez qu'il s'agit bien de
+              vous avec la passkey de cet appareil (Windows Hello, Touch ID, empreinte,
+              gestionnaire de mots de passe…).
+            </p>
+            <p v-if="errorMessage" class="form-error">{{ errorMessage }}</p>
+            <div class="login-footer">
+              <button
+                class="themed-button button-primary"
+                type="button"
+                :disabled="isLoading"
+                @click="onPasskey"
+              >
+                <span class="material-icons" aria-hidden="true">key</span>
+                {{ isLoading ? 'Vérification...' : 'Utiliser ma passkey' }}
+              </button>
+              <button
+                class="text-link"
+                type="button"
+                :disabled="resendLoading"
+                @click="onRequestCode"
+              >
+                Recevoir plutôt un code par e-mail
+              </button>
+              <button class="text-link" type="button" @click="backToLogin()">
+                Retour
+              </button>
+            </div>
+          </div>
+
+          <form v-else class="login-body" @submit.prevent="onConfirmDevice">
             <p class="info-text">
               Nous ne reconnaissons pas cet appareil. Pour confirmer qu'il s'agit
               bien de vous, saisissez le code à 6 chiffres envoyé à
@@ -120,6 +152,11 @@
                   ajouter ce site.
                 </li>
                 <li>Évitez aussi la navigation privée sur vos appareils habituels.</li>
+                <li>
+                  Ou, une fois connecté, créez une <strong>passkey</strong> dans
+                  Profil › Appareils connus : elle remplace ce code, même si le
+                  navigateur efface ses cookies.
+                </li>
               </ul>
             </details>
             <p v-if="errorMessage" class="form-error">{{ errorMessage }}</p>
@@ -139,6 +176,14 @@
                 @click="onResendCode"
               >
                 Renvoyer le code
+              </button>
+              <button
+                v-if="passkeyAvailable"
+                class="text-link"
+                type="button"
+                @click="codeRequested = false"
+              >
+                Utiliser plutôt ma passkey
               </button>
               <button class="text-link" type="button" @click="backToLogin()">
                 Retour
@@ -241,6 +286,8 @@ const deviceCode = ref('')
 const infoMessage = ref('')
 const resendLoading = ref(false)
 const codeInput = ref(null)
+const passkeyAvailable = ref(false) // le compte a une passkey
+const codeRequested = ref(true) // code envoyé (ou demandé) par e-mail
 
 const auth = useAuthStore()
 const route = useRoute()
@@ -276,11 +323,15 @@ async function onSubmit() {
   isLoading.value = true
   errorMessage.value = ''
   try {
-    const { deviceConfirmation } = await auth.login(form.value.email, form.value.password)
-    if (deviceConfirmation) {
+    const result = await auth.login(form.value.email, form.value.password)
+    if (result.deviceConfirmation) {
       deviceCode.value = ''
       infoMessage.value = ''
+      passkeyAvailable.value = result.passkey && !!window.PublicKeyCredential
+      codeRequested.value = result.emailSent || !passkeyAvailable.value
       step.value = 'device'
+      // Passkey possible mais navigateur incompatible : le code est envoyé tout de suite
+      if (!result.emailSent && !passkeyAvailable.value) await auth.resendDeviceCode()
       await nextTick()
       codeInput.value?.focus()
       return
@@ -318,6 +369,52 @@ async function onConfirmDevice() {
     deviceCode.value = ''
   } finally {
     isLoading.value = false
+  }
+}
+
+async function onPasskey() {
+  isLoading.value = true
+  errorMessage.value = ''
+  try {
+    await auth.confirmWithPasskey(form.value.password)
+    form.value.password = ''
+    await navigateAfterAuth(route.query.redirect)
+  } catch (error) {
+    if (error.response?.data?.code === 'DEVICE_CHALLENGE_EXPIRED') {
+      return backToLogin(error.response.data.error)
+    }
+    // Fenêtre de la passkey fermée ou refusée par l'utilisateur
+    errorMessage.value =
+      error.name === 'NotAllowedError' || error.name === 'AbortError'
+        ? 'Passkey annulée. Réessayez ou recevez un code par e-mail.'
+        : loginError(error)
+  } finally {
+    isLoading.value = false
+  }
+}
+
+// Passkey indisponible (autre appareil, pas de passkey ici) : envoi du code
+async function onRequestCode() {
+  resendLoading.value = true
+  errorMessage.value = ''
+  try {
+    await auth.resendDeviceCode()
+    codeRequested.value = true
+    infoMessage.value = 'Un code vous a été envoyé par e-mail.'
+    await nextTick()
+    codeInput.value?.focus()
+  } catch (error) {
+    if (error.response?.data?.code === 'DEVICE_CHALLENGE_EXPIRED') {
+      return backToLogin(error.response.data.error)
+    }
+    // Code déjà envoyé il y a moins d'une minute : il reste valable
+    if (error.response?.data?.code === 'DEVICE_RESEND_TOO_SOON') {
+      codeRequested.value = true
+      return
+    }
+    errorMessage.value = error.response?.data?.error ?? 'Une erreur est survenue.'
+  } finally {
+    resendLoading.value = false
   }
 }
 

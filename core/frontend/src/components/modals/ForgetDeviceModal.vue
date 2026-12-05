@@ -16,6 +16,7 @@
         <p class="device-name">
           {{ device.name }}
           <span v-if="device.current" class="badge">cet appareil</span>
+          <span v-if="device.has_passkey" class="badge">passkey</span>
         </p>
       </div>
 
@@ -47,6 +48,10 @@
           <template v-else>
             Ses sessions seront <strong>fermées</strong>. La prochaine connexion depuis cet
             appareil demandera un code par e-mail.
+          </template>
+          <template v-if="device.has_passkey">
+            Sa passkey ne sera plus acceptée (vous pourrez la supprimer aussi du
+            gestionnaire de l'appareil).
           </template>
         </p>
       </div>

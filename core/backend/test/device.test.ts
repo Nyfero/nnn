@@ -96,3 +96,41 @@ test('connectionIp : IPv4, IPv6, IPv4 mappée ; le reste est ignoré', async () 
   assert.equal(connectionIp(undefined), null)
   assert.equal(connectionIp('pas une ip'), null)
 })
+
+test('passkeys : domaine et origines attendus déduits de FRONTEND_URL', async () => {
+  const { relyingParty } = await import('../src/services/passkeys')
+  assert.deepEqual(relyingParty({ FRONTEND_URL: 'https://myprout.fr' } as any), {
+    rpName: 'Myprout',
+    rpID: 'myprout.fr',
+    origins: ['https://myprout.fr'],
+  })
+  const dev = relyingParty({
+    FRONTEND_URL: 'http://localhost',
+    ALLOWED_ORIGINS: 'http://localhost:5173, http://localhost',
+  } as any)
+  assert.equal(dev.rpID, 'localhost')
+  assert.deepEqual(dev.origins, ['http://localhost', 'http://localhost:5173'])
+  assert.equal(relyingParty({ FRONTEND_URL: 'https://a.myprout.fr', WEBAUTHN_RP_ID: 'myprout.fr' } as any).rpID, 'myprout.fr')
+})
+
+test('passkeys : défis à usage unique et expirés après le délai', async (t) => {
+  const { ChallengeStore } = await import('../src/services/passkeys')
+  let now = 1_000_000
+  t.mock.method(Date, 'now', () => now)
+  const store = new ChallengeStore(1000)
+  store.set('a', 'défi-a')
+  assert.equal(store.take('a'), 'défi-a')
+  assert.equal(store.take('a'), null, 'usage unique')
+  store.set('b', 'défi-b')
+  now += 1001
+  assert.equal(store.take('b'), null, 'expiré')
+  assert.equal(store.take('inconnu'), null)
+})
+
+test('passkeys : forme de la réponse du navigateur vérifiée', async () => {
+  const { isWebAuthnResponse } = await import('../src/services/passkeys')
+  assert.ok(isWebAuthnResponse({ id: 'abc', response: {} }))
+  for (const bad of [null, 'x', {}, { id: '' , response: {} }, { id: 'a'.repeat(256), response: {} }, { id: 'abc' }, { id: 1, response: {} }]) {
+    assert.equal(isWebAuthnResponse(bad), false, JSON.stringify(bad))
+  }
+})

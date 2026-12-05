@@ -29,12 +29,21 @@ import {
 import {
   checkChallenge,
   clearChallengeCookie,
+  findChallenge,
   recognizeDevice,
   registerDevice,
   resendChallenge,
+  restoreDevice,
   startChallenge,
   touchDevice,
 } from '../services/devices'
+import {
+  authenticationOptions,
+  isWebAuthnResponse,
+  registerPasskey,
+  registrationOptions,
+  verifyPasskey,
+} from '../services/passkeys'
 import { isDeviceCode } from '../utils/device'
 import {
   sendConfirmEmailToUser,
@@ -243,10 +252,16 @@ router.post(
     // n'a pas été saisi dans ce même navigateur
     const device = await recognizeDevice(req, res, user.user_id)
     if (!device) {
-      await startChallenge(user, req, res)
+      // Compte avec passkey : elle est proposée d'abord, le code n'est envoyé qu'à la demande
+      const passkey = (await prisma.passkeys.count({ where: { user_id: user.user_id } })) > 0
+      await startChallenge(user, req, res, { sendEmail: !passkey })
       return res.status(202).json({
         code: 'DEVICE_CONFIRMATION_REQUIRED',
-        message: 'Nouvel appareil : saisissez le code envoyé par e-mail.',
+        passkey,
+        emailSent: !passkey,
+        message: passkey
+          ? 'Appareil non reconnu : confirmez avec votre passkey ou demandez un code par e-mail.'
+          : 'Nouvel appareil : saisissez le code envoyé par e-mail.',
       })
     }
 
@@ -279,6 +294,64 @@ router.post(
   })
 )
 
+// Confirmation par passkey (à la place du code) : options puis vérification
+router.post(
+  '/device/passkey/options',
+  deviceCodeLimiter,
+  ah(async (req, res) => {
+    const found = await findChallenge(req)
+    if (!found) {
+      clearChallengeCookie(res)
+      return res.status(400).json({
+        error: 'Demande de confirmation expirée, reconnectez-vous',
+        code: 'DEVICE_CHALLENGE_EXPIRED',
+      })
+    }
+    const options = await authenticationOptions(found.record.user_id, found.record.challenge_hash)
+    if (!options) return res.status(404).json({ error: 'Aucune passkey sur ce compte' })
+    res.json(options)
+  })
+)
+
+router.post(
+  '/device/passkey',
+  deviceCodeLimiter,
+  ah(async (req, res) => {
+    const { response } = req.body ?? {}
+    if (!isWebAuthnResponse(response)) {
+      return res.status(400).json({ error: 'Réponse de la passkey invalide' })
+    }
+    const found = await findChallenge(req)
+    if (!found) {
+      clearChallengeCookie(res)
+      return res.status(400).json({
+        error: 'Demande de confirmation expirée, reconnectez-vous',
+        code: 'DEVICE_CHALLENGE_EXPIRED',
+      })
+    }
+    const { record } = found
+    const deviceId = await verifyPasskey(record.user_id, record.challenge_hash, response)
+    if (!deviceId) return res.status(401).json({ error: 'Passkey non reconnue', code: 'PASSKEY_INVALID' })
+
+    // La demande est consommée une seule fois (requêtes concurrentes)
+    const { count } = await prisma.deviceChallenges.deleteMany({
+      where: { challenge_id: record.challenge_id },
+    })
+    clearChallengeCookie(res)
+    if (count === 0) {
+      return res.status(400).json({
+        error: 'Demande de confirmation expirée, reconnectez-vous',
+        code: 'DEVICE_CHALLENGE_EXPIRED',
+      })
+    }
+    if (!record.user.is_active) return res.status(403).json({ error: 'Compte inactif' })
+
+    const device = await restoreDevice(deviceId, req, res)
+    const session = await createSession(record.user_id, res, device.device_id)
+    res.json(await buildAuthResponse(record.user_id, session.session_id))
+  })
+)
+
 router.post(
   '/device/resend',
   deviceResendLimiter,
@@ -303,6 +376,7 @@ router.get(
       prisma.devices.findMany({
         where: { user_id: userId },
         orderBy: { last_used_at: 'desc' },
+        include: { _count: { select: { passkeys: true } } },
       }),
       prisma.sessions.findUnique({
         where: { session_id: req.user!.sid },
@@ -317,9 +391,55 @@ router.get(
         last_used_at: d.last_used_at,
         last_ip: d.last_ip,
         last_location: d.last_location,
+        has_passkey: d._count.passkeys > 0,
         current: d.device_id === current?.device_id,
       }))
     )
+  })
+)
+
+// Création d'une passkey pour l'appareil courant (déjà confirmé)
+async function currentDeviceId(sid: number) {
+  const session = await prisma.sessions.findUnique({
+    where: { session_id: sid },
+    select: { device_id: true },
+  })
+  return session?.device_id ?? null
+}
+
+router.post(
+  '/passkeys/options',
+  authMiddleware,
+  sensitiveLimiter,
+  ah(async (req, res) => {
+    const deviceId = await currentDeviceId(req.user!.sid)
+    if (!deviceId) {
+      return res.status(400).json({ error: 'Reconnectez-vous pour enregistrer cet appareil' })
+    }
+    if (await prisma.passkeys.count({ where: { device_id: deviceId } })) {
+      return res.status(409).json({ error: 'Cet appareil a déjà une passkey' })
+    }
+    const user = await prisma.users.findUniqueOrThrow({ where: { user_id: req.user!.user_id } })
+    res.json(await registrationOptions(user, req.user!.sid))
+  })
+)
+
+router.post(
+  '/passkeys',
+  authMiddleware,
+  sensitiveLimiter,
+  ah(async (req, res) => {
+    const { response } = req.body ?? {}
+    if (!isWebAuthnResponse(response)) {
+      return res.status(400).json({ error: 'Réponse de la passkey invalide' })
+    }
+    const deviceId = await currentDeviceId(req.user!.sid)
+    if (!deviceId) {
+      return res.status(400).json({ error: 'Reconnectez-vous pour enregistrer cet appareil' })
+    }
+    const result = await registerPasskey(req.user!.user_id, req.user!.sid, deviceId, response)
+    if (!result.ok) return res.status(400).json({ error: result.error })
+    res.status(201).json({ success: true })
   })
 )
 

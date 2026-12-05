@@ -66,8 +66,15 @@ async function sendCode(user: ChallengeUser, code: string, req: Request) {
   await sendDeviceCodeToUser(user, code, deviceLabel(req.headers['user-agent']))
 }
 
-// Crée une demande (une seule en attente par compte), pose le cookie et envoie le code
-export async function startChallenge(user: ChallengeUser, req: Request, res: Response) {
+// Crée une demande (une seule en attente par compte), pose le cookie et envoie le code.
+// Avec sendEmail: false (le compte a une passkey), aucun mail n'est envoyé : la
+// passkey est proposée d'abord, et le code peut être demandé tout de suite au besoin.
+export async function startChallenge(
+  user: ChallengeUser,
+  req: Request,
+  res: Response,
+  { sendEmail = true } = {}
+) {
   const challenge = randomToken()
   const code = generateDeviceCode()
   await prisma.$transaction([
@@ -78,6 +85,8 @@ export async function startChallenge(user: ChallengeUser, req: Request, res: Res
         challenge_hash: hashToken(challenge),
         code_hash: deviceCodeHash(challenge, code),
         expires_at: new Date(Date.now() + TTL.DEVICE_CHALLENGE_MS),
+        // Aucun code envoyé : le premier envoi n'a pas à attendre une minute
+        ...(!sendEmail && { sent_at: new Date(0) }),
       },
     }),
   ])
@@ -85,7 +94,7 @@ export async function startChallenge(user: ChallengeUser, req: Request, res: Res
     ...baseCookie(),
     maxAge: TTL.DEVICE_CHALLENGE_MS,
   })
-  await sendCode(user, code, req)
+  if (sendEmail) await sendCode(user, code, req)
 }
 
 export const clearChallengeCookie = (res: Response) =>
@@ -106,7 +115,7 @@ const EXPIRED = {
 export type ChallengeDb = Pick<typeof prisma, 'deviceChallenges'>
 type CodeSender = (user: ChallengeUser, code: string, req: Request) => Promise<void>
 
-async function findChallenge(req: Request, db: ChallengeDb = prisma) {
+export async function findChallenge(req: Request, db: ChallengeDb = prisma) {
   const token = readCookie(req, CHALLENGE_COOKIE)
   if (!token) return null
   const record = await db.deviceChallenges.findUnique({
@@ -222,6 +231,23 @@ export async function registerDevice(userId: number, req: Request, res: Response
     data: {
       user_id: userId,
       token_hash: hashToken(token),
+      name: deviceLabel(req.headers['user-agent']),
+      ...origin(req),
+    },
+  })
+  res.cookie(DEVICE_COOKIE, token, { ...baseCookie(), maxAge: TTL.DEVICE_MS })
+  return device
+}
+
+// Appareil reconnu par sa passkey alors que son cookie a disparu (navigateur nettoyé) :
+// nouveau jeton pour le même appareil, sans créer de doublon dans la liste.
+export async function restoreDevice(deviceId: number, req: Request, res: Response) {
+  const token = randomToken()
+  const device = await prisma.devices.update({
+    where: { device_id: deviceId },
+    data: {
+      token_hash: hashToken(token),
+      last_used_at: new Date(),
       name: deviceLabel(req.headers['user-agent']),
       ...origin(req),
     },

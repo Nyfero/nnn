@@ -50,7 +50,7 @@ Valeurs de production :
 | ------------------------------------- | -------------------------------------------------------------------------------- |
 | `NODE_ENV`                            | `production` (obligatoire : active les cookies `Secure` et les templates Resend) |
 | `SITE_ADDRESS`                        | `myprout.fr` (votre domaine, sans `https://`)                                    |
-| `FRONTEND_URL`                        | `https://myprout.fr` (utilisé dans les liens des emails)                         |
+| `FRONTEND_URL`                        | `https://myprout.fr` (liens des emails ; domaine et origine des passkeys)        |
 | `*_DB_PASSWORD`, `*_DB_ROOT_PASSWORD` | aléatoires : `openssl rand -hex 24`                                              |
 | `MODULE_SECRET_PASSWORDS`             | aléatoire : `openssl rand -hex 32`                                               |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD`       | compte administrateur créé au premier démarrage                                  |

@@ -37,6 +37,7 @@ model users {
   userRoles        userRoles[]
   userModules      userModules[]
   devices          devices[]
+  passkeys         passkeys[]
   deviceChallenges deviceChallenges[]
 }
 
@@ -85,8 +86,28 @@ model devices {
   last_location String?    @db.VarChar(150) // « Paris, Île-de-France, France » (en-têtes Cloudflare)
   user          users      @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
   sessions      sessions[]
+  passkeys      passkeys[]
 
   @@index([user_id])
+}
+
+// Passkey (WebAuthn) créée depuis un appareil confirmé : elle le fait reconnaître même
+// si le navigateur a effacé ses cookies. Seule la clé publique est stockée.
+model passkeys {
+  passkey_id    Int       @id @default(autoincrement())
+  user_id       Int
+  device_id     Int
+  credential_id String    @unique @db.VarChar(255) // base64url
+  public_key    Bytes     @db.Blob
+  counter       Int       @default(0) @db.UnsignedInt
+  transports    String?   @db.VarChar(191) // « internal,hybrid »
+  created_at    DateTime  @default(now())
+  last_used_at  DateTime?
+  user          users     @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
+  device        devices   @relation(fields: [device_id], references: [device_id], onDelete: Cascade)
+
+  @@index([user_id])
+  @@index([device_id])
 }
 
 // Connexion en attente depuis un appareil inconnu : code envoyé par e-mail,
