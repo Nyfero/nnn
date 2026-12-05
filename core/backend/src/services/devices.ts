@@ -220,7 +220,21 @@ export async function resendChallenge(
       retryAfter: Math.ceil(TTL.DEVICE_RESEND_MS / 1000),
     }
   }
-  await send(record.user, code, req)
+  try {
+    await send(record.user, code, req)
+  } catch (e) {
+    // E-mail non parti : la demande retrouve son état (ancien code, renvoi possible)
+    await db.deviceChallenges.updateMany({
+      where: { challenge_id: record.challenge_id, code_hash: deviceCodeHash(token, code) },
+      data: {
+        code_hash: record.code_hash,
+        attempts: record.attempts,
+        sent_at: record.sent_at,
+        expires_at: record.expires_at,
+      },
+    })
+    throw e
+  }
   return { ok: true }
 }
 

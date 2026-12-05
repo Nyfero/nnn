@@ -27,7 +27,8 @@ function fakeDb(overrides: Record<string, unknown> = {}) {
     row &&
     row.challenge_id === where.challenge_id &&
     (where.attempts?.lt === undefined || row.attempts < where.attempts.lt) &&
-    (where.sent_at === undefined || row.sent_at.getTime() === where.sent_at.getTime())
+    (where.sent_at === undefined || row.sent_at.getTime() === where.sent_at.getTime()) &&
+    (where.code_hash === undefined || row.code_hash === where.code_hash)
   const apply = (data: any) => {
     for (const [k, v] of Object.entries<any>(data)) {
       row[k] = v && typeof v === 'object' && 'increment' in v ? row[k] + v.increment : v
@@ -190,4 +191,24 @@ test('sessions fermées au nettoyage : expirées et sans appareil (antérieures 
   assert.equal(matches({ device_id: 1, expires_at: future }), false, 'session normale conservée')
   assert.equal(matches({ device_id: 1, expires_at: past }), true, 'expirée')
   assert.equal(matches({ device_id: null, expires_at: future }), true, 'sans appareil')
+})
+
+test('resendChallenge : si l\'e-mail échoue, l\'ancien code reste valable et un renvoi reste possible', async () => {
+  const { db } = fakeDb({ sent_at: new Date(Date.now() - TTL.DEVICE_RESEND_MS - 1000) })
+  const failing = async () => {
+    throw new Error('Resend : indisponible')
+  }
+  await assert.rejects(resendChallenge(req, db, failing), /indisponible/)
+  const sent: string[] = []
+  const retry = await resendChallenge(req, db, async (_u, code) => {
+    sent.push(code)
+  })
+  assert.equal(retry.ok, true, 'renvoi possible sans attendre')
+  assert.deepEqual(await checkChallenge(req, sent[0], db), { ok: true, userId: 7 })
+})
+
+test('resendChallenge : après un échec d\'envoi, le code précédent fonctionne encore', async () => {
+  const { db } = fakeDb({ sent_at: new Date(Date.now() - TTL.DEVICE_RESEND_MS - 1000) })
+  await assert.rejects(resendChallenge(req, db, async () => { throw new Error('échec') }))
+  assert.deepEqual(await checkChallenge(req, GOOD, db), { ok: true, userId: 7 })
 })
