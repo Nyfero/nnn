@@ -175,3 +175,19 @@ test('touchDevice : un refresh prolonge le cookie de l\'appareil de la session, 
   assert.equal((await run('jeton-d-un-autre-appareil')).length, 0, 'cookie étranger non prolongé')
   assert.equal((await run(undefined)).length, 0)
 })
+
+test('sessions fermées au nettoyage : expirées et sans appareil (antérieures à la confirmation)', async () => {
+  const { closableSessionsWhere } = await import('../src/services/sessions')
+  const now = new Date()
+  const where = closableSessionsWhere(now)
+  // Évalue le filtre Prisma (OR de conditions simples) sur des sessions fictives
+  const matches = (s: any) =>
+    where.OR.some((c: any) =>
+      'device_id' in c ? s.device_id === c.device_id : s.expires_at < c.expires_at.lt
+    )
+  const future = new Date(now.getTime() + 60_000)
+  const past = new Date(now.getTime() - 60_000)
+  assert.equal(matches({ device_id: 1, expires_at: future }), false, 'session normale conservée')
+  assert.equal(matches({ device_id: 1, expires_at: past }), true, 'expirée')
+  assert.equal(matches({ device_id: null, expires_at: future }), true, 'sans appareil')
+})

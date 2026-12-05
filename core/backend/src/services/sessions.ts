@@ -61,10 +61,16 @@ export async function buildAuthResponse(userId: number, sid: number) {
   }
 }
 
+// Sessions à fermer : expirées, ou ouvertes avant la confirmation des appareils
+// (sans appareil, elles échapperaient à la liste « Appareils connus » et à sa révocation)
+export const closableSessionsWhere = (now: Date) => ({
+  OR: [{ expires_at: { lt: now } }, { device_id: null }],
+})
+
 export async function cleanupExpired() {
   const now = new Date()
   await prisma.tokens.deleteMany({ where: { expires_at: { lt: now } } })
-  await prisma.sessions.deleteMany({ where: { expires_at: { lt: now } } })
+  await prisma.sessions.deleteMany({ where: closableSessionsWhere(now) })
   await cleanupDevices(now)
 
   // Inscriptions jamais vérifiées : l'adresse est libérée une fois le lien expiré.
